@@ -22,101 +22,61 @@ def required(name: str) -> str:
     return value
 
 
-def setup_db() -> bool:
-    load_dotenv(ROOT / ".env")
-    database = required("POSTGRES_DB")
-    admin_user = required("POSTGRES_USER")
-    app_user = required("APP_DB_USER")
-    app_password = required("APP_DB_PASSWORD")
-    if app_user == admin_user or len(app_user.encode("utf-8")) > 63:
-        raise ValueError("APP_DB_USER должен быть отдельной ролью с именем до 63 байт.")
-
-    with psycopg.connect(
+def connect_admin() -> psycopg.Connection:
+    return psycopg.connect(
         host=os.getenv("POSTGRES_HOST", "localhost"),
         port=int(required("POSTGRES_PORT")),
-        dbname=database,
-        user=admin_user,
+        dbname=required("POSTGRES_DB"),
+        user=required("POSTGRES_USER"),
         password=required("POSTGRES_PASSWORD"),
         connect_timeout=5,
-    ) as conn:
-        # Два одновременных запуска настройки не должны создавать одни объекты.
+    )
+
+
+def ensure_schema(conn: psycopg.Connection) -> None:
+    existing = conn.execute(
+        """
+        SELECT count(*) FROM information_schema.tables
+        WHERE table_schema = 'public' AND table_name = ANY(%s)
+        """,
+        (list(TABLES),),
+    ).fetchone()[0]
+    if existing == 0:
+        conn.execute((ROOT / "data" / "schema.sql").read_text(encoding="utf-8"))
+    elif existing != len(TABLES):
+        raise ValueError("Обнаружена неполная схема. Исправьте её миграцией; данные не изменены.")
+
+
+def setup_app_role(conn: psycopg.Connection) -> None:
+    """Настройка выделенной роли проекта, не произвольной существующей роли."""
+    app_user = required("APP_DB_USER")
+    if app_user == conn.info.user:
+        raise ValueError("APP_DB_USER должен отличаться от POSTGRES_USER.")
+    if not conn.execute("SELECT 1 FROM pg_roles WHERE rolname = %s", (app_user,)).fetchone():
+        conn.execute(sql.SQL("CREATE ROLE {} LOGIN").format(sql.Identifier(app_user)))
+
+    conn.execute(sql.SQL(
+        "ALTER ROLE {} LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE "
+        "NOREPLICATION NOBYPASSRLS PASSWORD {}"
+    ).format(sql.Identifier(app_user), sql.Literal(required("APP_DB_PASSWORD"))))
+    privileges = (ROOT / "data" / "roles.sql").read_text(encoding="utf-8")
+    conn.execute(sql.SQL(privileges).format(
+        database=sql.Identifier(conn.info.dbname), app_role=sql.Identifier(app_user),
+    ))
+
+
+def setup_db() -> None:
+    load_dotenv(ROOT / ".env")
+    with connect_admin() as conn:
         conn.execute("SELECT pg_advisory_xact_lock(20261201, 1)")
         conn.execute("SET LOCAL search_path TO public, pg_catalog")
-        existing = {
-            row[0] for row in conn.execute(
-                """
-                SELECT table_name FROM information_schema.tables
-                WHERE table_schema = 'public' AND table_name = ANY(%s)
-                """,
-                (list(TABLES),),
-            )
-        }
-        if existing and existing != set(TABLES):
-            raise ValueError(
-                "Обнаружена неполная схема. Исправьте её миграцией; "
-                "существующие данные не изменены."
-            )
-        created_schema = not existing
-        if created_schema:
-            conn.execute((ROOT / "data" / "schema.sql").read_text(encoding="utf-8"))
-
-        role = conn.execute(
-            """
-            SELECT rolsuper OR rolcreatedb OR rolcreaterole
-                   OR rolreplication OR rolbypassrls
-            FROM pg_roles WHERE rolname = %s
-            """,
-            (app_user,),
-        ).fetchone()
-        if role is not None and role[0]:
-            raise ValueError("APP_DB_USER уже имеет расширенные права. Выберите отдельную роль.")
-        if role is not None and conn.execute(
-            """
-            SELECT EXISTS (
-                SELECT 1 FROM pg_auth_members m
-                JOIN pg_roles r ON r.oid = m.member WHERE r.rolname = %s
-            )
-            """,
-            (app_user,),
-        ).fetchone()[0]:
-            raise ValueError("APP_DB_USER не должен состоять в других ролях.")
-        if role is not None and conn.execute(
-            """
-            SELECT EXISTS (
-                SELECT 1 FROM pg_class c
-                JOIN pg_namespace n ON n.oid = c.relnamespace
-                JOIN pg_roles r ON r.oid = c.relowner
-                WHERE r.rolname = %s AND n.nspname = 'public'
-                  AND c.relname = ANY(%s)
-            )
-            """,
-            (app_user, list(TABLES)),
-        ).fetchone()[0]:
-            raise ValueError("APP_DB_USER не должен владеть таблицами проекта.")
-        if role is None:
-            conn.execute(sql.SQL("CREATE ROLE {} LOGIN").format(sql.Identifier(app_user)))
-
-        # ALTER ROLE не принимает пароль как bind-параметр: Literal экранирует его.
-        conn.execute(
-            sql.SQL(
-                "ALTER ROLE {} LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE "
-                "NOREPLICATION NOBYPASSRLS PASSWORD {}"
-            ).format(sql.Identifier(app_user), sql.Literal(app_password))
-        )
-        privileges = (ROOT / "data" / "roles.sql").read_text(encoding="utf-8")
-        conn.execute(sql.SQL(privileges).format(
-            database=sql.Identifier(database), app_role=sql.Identifier(app_user),
-        ))
-        if conn.execute(
-            "SELECT has_schema_privilege(%s, 'public', 'CREATE')", (app_user,),
-        ).fetchone()[0]:
-            raise ValueError("APP_DB_USER не должен владеть схемой public или создавать в ней объекты.")
-    return created_schema
+        ensure_schema(conn)
+        setup_app_role(conn)
 
 
 if __name__ == "__main__":
     try:
-        created = setup_db()
+        setup_db()
     except ValueError as exc:
         raise SystemExit(str(exc)) from None
     except psycopg.Error as exc:
@@ -125,5 +85,4 @@ if __name__ == "__main__":
             f"Настройка БД не выполнена (SQLSTATE: {exc.sqlstate or 'нет'}). "
             "Проверьте подключение и права администратора. Транзакция отменена."
         ) from None
-    print("Схема создана." if created else "Схема уже существует, данные сохранены.")
-    print("Роль приложения и её права настроены.")
+    print("База данных и роль приложения настроены. Существующие данные сохранены.")

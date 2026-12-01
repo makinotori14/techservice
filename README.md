@@ -32,4 +32,8 @@ docker compose up --build
 Код `app/` подключён через volume: сохранение Python-файла вызывает rerun
 без пересборки контейнера.
 
+## Документация
 
+- [ER-диаграмма](docs/er.mmd)
+- [Требования курсача](docs/cp_constraints.md)
+- [Чек-лист функционала](docs/check_list.md)
