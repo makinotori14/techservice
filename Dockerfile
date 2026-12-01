@@ -12,7 +12,7 @@ RUN python -m pip install -r requirements.txt
 RUN useradd --create-home --uid 10001 appuser
 COPY --chown=appuser:appuser app ./app
 COPY --chown=appuser:appuser scripts ./scripts
-COPY --chown=appuser:appuser data ./data
+COPY --chown=appuser:appuser sql ./sql
 COPY --chown=appuser:appuser .streamlit ./.streamlit
 
 USER appuser

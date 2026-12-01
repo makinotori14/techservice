@@ -6,10 +6,10 @@
 
 ## Основа
 
-- [x] 10 основных таблиц с PK, FK, UNIQUE, NOT NULL и CHECK — `data/schema.sql`.
+- [x] 10 основных таблиц с PK, FK, UNIQUE, NOT NULL и CHECK — `sql/schema.sql`.
 - [x] ER-диаграмма — [er.mmd](er.mmd).
-- [x] Первоначальная настройка схемы и роли приложения — `scripts/setup_db.py`, `data/roles.sql`.
-- [x] Docker Compose: PostgreSQL → setup → Streamlit, данные БД в томе.
+- [x] Первоначальная настройка схемы и роли приложения — `scripts/setup_db.py`, `sql/roles.sql`.
+- [x] Docker Compose: первоначальный setup запускается вручную один раз; обычный запуск — PostgreSQL → Streamlit, данные БД в томе.
 - [x] Подключение Streamlit к БД отдельной ролью, секреты через окружение.
 - [ ] Обосновать 3НФ и описать функциональные зависимости.
 
