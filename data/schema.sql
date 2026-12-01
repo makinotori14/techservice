@@ -1,7 +1,3 @@
--- Первоначальная схема «Техсервиса» для PostgreSQL 18.
--- Применяется один раз в пустой схеме, целиком в одной транзакции.
--- Функции, триггеры, аудит и история состояний добавляются отдельно.
-
 CREATE TABLE departments (
     department_id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     name VARCHAR(120) NOT NULL UNIQUE,
@@ -84,7 +80,6 @@ CREATE TABLE repair_requests (
     )
 );
 
--- Исторических заявок может быть несколько, активная — только одна.
 CREATE UNIQUE INDEX uq_equipment_active_request
     ON repair_requests (equipment_id)
     WHERE status IN ('NEW', 'ASSIGNED', 'IN_PROGRESS');
@@ -117,7 +112,6 @@ CREATE TABLE repair_works (
     CONSTRAINT ck_repair_works_duration CHECK (duration_minutes > 0)
 );
 
--- Ключ заявки одновременно служит ключом результата: связь 1:0..1.
 CREATE TABLE repair_results (
     request_id BIGINT PRIMARY KEY
         REFERENCES repair_requests (request_id) ON DELETE CASCADE ON UPDATE RESTRICT,

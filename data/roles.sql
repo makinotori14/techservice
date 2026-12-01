@@ -1,14 +1,9 @@
--- Применяется scripts/setup_db.py после создания таблиц.
--- Имена роли и БД подставляются как SQL-идентификаторы, не как обычные строки.
--- Пароль задаётся скриптом из APP_DB_PASSWORD и не хранится здесь.
-
 GRANT CONNECT ON DATABASE {database} TO {app_role};
 
 REVOKE CREATE ON SCHEMA public FROM PUBLIC;
 REVOKE ALL PRIVILEGES ON SCHEMA public FROM {app_role};
 GRANT USAGE ON SCHEMA public TO {app_role};
 
--- Повторный запуск восстанавливает явный набор прав на таблицы проекта.
 REVOKE ALL PRIVILEGES ON TABLE
     public.departments, public.employees, public.rooms,
     public.equipment_types, public.equipment, public.fault_categories,
@@ -36,6 +31,3 @@ GRANT USAGE ON SEQUENCE
     public.equipment_equipment_id_seq,
     public.fault_categories_fault_category_id_seq
 TO {app_role};
-
--- Запись заявок, участников, работ и результатов будет доступна
--- только через будущие бизнес-функции с отдельно выданным EXECUTE.
