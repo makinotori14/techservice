@@ -21,12 +21,12 @@ def setup_db() -> None:
         connect_timeout=5,
     ) as conn:
         conn.execute("SET LOCAL search_path TO public, pg_catalog")
-        conn.execute((ROOT / "sql" / "schema.sql").read_text(encoding="utf-8"))
+        conn.execute((ROOT / "sql" / "core" / "schema.sql").read_text(encoding="utf-8"))
         conn.execute(sql.SQL("CREATE ROLE {} LOGIN PASSWORD {}").format(
             sql.Identifier(os.environ["APP_DB_USER"]),
             sql.Literal(os.environ["APP_DB_PASSWORD"]),
         ))
-        privileges = (ROOT / "sql" / "roles.sql").read_text(encoding="utf-8")
+        privileges = (ROOT / "sql" / "core" / "roles.sql").read_text(encoding="utf-8")
         conn.execute(sql.SQL(privileges).format(
             database=sql.Identifier(conn.info.dbname),
             app_role=sql.Identifier(os.environ["APP_DB_USER"]),
@@ -39,7 +39,6 @@ if __name__ == "__main__":
     except (KeyError, ValueError) as exc:
         raise SystemExit(str(exc)) from None
     except psycopg.Error as exc:
-        # Не выводим SQL или параметры подключения, которые могут содержать секреты.
         raise SystemExit(
             f"Настройка БД не выполнена (SQLSTATE: {exc.sqlstate or 'нет'}). "
             "Транзакция отменена. Скрипт предназначен только для первоначальной настройки."
