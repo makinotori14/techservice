@@ -31,3 +31,28 @@ GRANT USAGE ON SEQUENCE
     public.equipment_equipment_id_seq,
     public.fault_categories_fault_category_id_seq
 TO {app_role};
+
+-- Служебные журналы: читать может приложение, запись в аудит выполняют
+-- триггеры, а у роли приложения она нужна только при прямых изменениях
+-- справочника сотрудников (аудит срабатывает от имени вызывающего)
+GRANT SELECT ON TABLE
+    public.audit_log, public.request_status_history
+TO {app_role};
+
+GRANT INSERT ON TABLE public.audit_log TO {app_role};
+GRANT USAGE ON SEQUENCE public.audit_log_audit_id_seq TO {app_role};
+
+-- Изменение жизненного цикла заявок только через бизнес-функции
+REVOKE ALL ON FUNCTION
+    public.create_request(BIGINT, BIGINT, BIGINT, TEXT, VARCHAR),
+    public.assign_request(BIGINT, BIGINT, BIGINT),
+    public.add_repair_work(BIGINT, BIGINT, VARCHAR, TEXT, INTEGER),
+    public.complete_request(BIGINT, BIGINT, VARCHAR, TEXT)
+FROM PUBLIC;
+
+GRANT EXECUTE ON FUNCTION
+    public.create_request(BIGINT, BIGINT, BIGINT, TEXT, VARCHAR),
+    public.assign_request(BIGINT, BIGINT, BIGINT),
+    public.add_repair_work(BIGINT, BIGINT, VARCHAR, TEXT, INTEGER),
+    public.complete_request(BIGINT, BIGINT, VARCHAR, TEXT)
+TO {app_role};

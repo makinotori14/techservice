@@ -21,16 +21,27 @@ def setup_db() -> None:
         connect_timeout=5,
     ) as conn:
         conn.execute("SET LOCAL search_path TO public, pg_catalog")
+        # Единая миграция: схема, затем бизнес-функции и триггеры, затем права
         conn.execute((ROOT / "sql" / "core" / "schema.sql").read_text(encoding="utf-8"))
-        conn.execute(sql.SQL("CREATE ROLE {} LOGIN PASSWORD {}").format(
-            sql.Identifier(os.environ["APP_DB_USER"]),
-            sql.Literal(os.environ["APP_DB_PASSWORD"]),
-        ))
+        conn.execute(
+            (ROOT / "sql" / "core" / "functions.sql").read_text(encoding="utf-8")
+        )
+        conn.execute(
+            (ROOT / "sql" / "core" / "triggers.sql").read_text(encoding="utf-8")
+        )
+        conn.execute(
+            sql.SQL("CREATE ROLE {} LOGIN PASSWORD {}").format(
+                sql.Identifier(os.environ["APP_DB_USER"]),
+                sql.Literal(os.environ["APP_DB_PASSWORD"]),
+            )
+        )
         privileges = (ROOT / "sql" / "core" / "roles.sql").read_text(encoding="utf-8")
-        conn.execute(sql.SQL(privileges).format(
-            database=sql.Identifier(conn.info.dbname),
-            app_role=sql.Identifier(os.environ["APP_DB_USER"]),
-        ))
+        conn.execute(
+            sql.SQL(privileges).format(
+                database=sql.Identifier(conn.info.dbname),
+                app_role=sql.Identifier(os.environ["APP_DB_USER"]),
+            )
+        )
 
 
 if __name__ == "__main__":
