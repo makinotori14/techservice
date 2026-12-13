@@ -168,7 +168,11 @@ def employee_form(departments, current=None):
     department_id = current.get("department_id")
     with st.form(key, clear_on_submit=not current):
         full_name = st.text_input("ФИО", current.get("full_name", ""), max_chars=180).strip()
-        email = st.text_input("Почта сотрудника", current.get("email", ""), max_chars=255).strip().lower()
+        if current:
+            st.text_input("Почта сотрудника", current["email"], disabled=True)
+            st.caption("Почта используется для входа и после создания сотрудника не изменяется.")
+        else:
+            email = st.text_input("Почта сотрудника", max_chars=255).strip().lower()
         department_id = st.selectbox(
             "Подразделение", departments, format_func=departments.get,
             index=list(departments).index(department_id) if department_id in departments else None,
@@ -182,26 +186,28 @@ def employee_form(departments, current=None):
 
     if not submitted:
         return
-    if not full_name or not email or department_id not in departments:
-        st.error("Укажите ФИО, почту и подразделение сотрудника.")
+    if not full_name or department_id not in departments:
+        st.error("Укажите ФИО и подразделение сотрудника.")
         return
-    profile = (full_name, email, department_id, can_assign, can_repair, is_active)
+    profile = (full_name, department_id, can_assign, can_repair, is_active)
     if current:
         save_change(
             """
-            UPDATE employees SET full_name = %s, email = %s, department_id = %s,
+            UPDATE employees SET full_name = %s, department_id = %s,
                                  can_assign = %s, can_repair = %s, is_active = %s
             WHERE employee_id = %s RETURNING employee_id
             """,
             (*profile, current["employee_id"]), "Сотрудник сохранён.",
         )
+    elif not email:
+        st.error("Укажите почту сотрудника.")
     elif password_hash := hash_password(password):
         save_change(
             """
-            INSERT INTO employees (full_name, email, department_id, can_assign, can_repair, is_active, password_hash)
+            INSERT INTO employees (email, full_name, department_id, can_assign, can_repair, is_active, password_hash)
             VALUES (%s, %s, %s, %s, %s, %s, %s) RETURNING employee_id
             """,
-            (*profile, password_hash), "Сотрудник добавлен.",
+            (email, *profile, password_hash), "Сотрудник добавлен.",
         )
 
 
