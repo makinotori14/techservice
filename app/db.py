@@ -23,6 +23,12 @@ REQUEST_DETAILS = """
     LEFT JOIN repair_results result ON result.request_id = r.request_id
 """
 PRIORITY_ORDER = "CASE priority WHEN 'LOW' THEN 1 WHEN 'MEDIUM' THEN 2 WHEN 'HIGH' THEN 3 END"
+UNIQUE_ERRORS = {
+    "uq_equipment_active_request": "На это оборудование уже есть активная заявка.",
+    "equipment_inventory_number_key": "Этот инвентарный номер уже используется.",
+    "employees_email_key": "Сотрудник с такой почтой уже существует.",
+    "uq_rooms_location": "Кабинет с таким номером уже есть в этом здании.",
+}
 
 
 def db_settings():
@@ -54,23 +60,64 @@ def get_connection() -> SQLConnection:
     )
 
 
-def query_db(statement, params=()):
+def query_db(statement, params=(), *, dispatcher_only=False):
     try:
         with psycopg.connect(**db_settings(), row_factory=dict_row) as conn:
+            if dispatcher_only:
+                employee = st.session_state.get("employee")
+                if not employee or not st.session_state.get("authentication_status"):
+                    st.error("Изменять данные может только активный диспетчер.")
+                    return None
+
+                # Блокируем изменение прав до конца транзакции с административной записью.
+                dispatcher = conn.execute(
+                    """
+                    SELECT employee_id FROM employees
+                    WHERE employee_id = %s AND email = %s AND is_active AND can_assign
+                    FOR NO KEY UPDATE
+                    """,
+                    (employee["employee_id"], st.session_state.get("username")),
+                ).fetchone()
+                if not dispatcher:
+                    st.error("Изменять данные может только активный диспетчер.")
+                    return None
+                conn.execute(
+                    "SELECT set_config('app.employee_id', %s, TRUE)",
+                    (str(dispatcher["employee_id"]),),
+                )
             return conn.execute(statement, params).fetchall()
     except psycopg.errors.RaiseException as error:
         st.error(error.diag.message_primary)
-    except psycopg.errors.ForeignKeyViolation:
-        st.error("Выбранная запись больше недоступна. Обновите страницу и повторите выбор.")
+    except psycopg.errors.UniqueViolation as error:
+        st.error(UNIQUE_ERRORS.get(error.diag.constraint_name, "Запись с таким значением уже существует."))
+    except (psycopg.errors.ForeignKeyViolation, psycopg.errors.RestrictViolation):
+        if dispatcher_only and isinstance(statement, str) and statement.lstrip().startswith("DELETE "):
+            st.error("Запись используется другими объектами, поэтому удалить её нельзя.")
+        else:
+            st.error("Выбранная запись больше недоступна. Обновите страницу и повторите выбор.")
+    except psycopg.errors.CheckViolation as error:
+        if error.diag.constraint_name == "ck_employees_email":
+            st.error("Укажите корректный адрес электронной почты.")
+        else:
+            st.error("Проверьте заполнение полей. Некоторые значения не соответствуют ограничениям базы данных.")
+    except (psycopg.errors.NotNullViolation, psycopg.errors.StringDataRightTruncation):
+        st.error("Проверьте обязательные поля и длину введённых значений.")
+    except psycopg.errors.InsufficientPrivilege:
+        st.error("У роли приложения в PostgreSQL недостаточно прав для этой операции.")
+    except (psycopg.errors.DeadlockDetected, psycopg.errors.SerializationFailure):
+        st.error("Запись одновременно изменили в другой сессии. Повторите операцию.")
+    except psycopg.OperationalError as error:
+        logging.getLogger(__name__).error("Ошибка соединения с PostgreSQL (SQLSTATE %s)", error.sqlstate)
+        st.error("Связь с базой данных недоступна. Повторите попытку позже.")
     except (KeyError, ValueError, psycopg.Error) as error:
-        if (
-            isinstance(error, psycopg.errors.UniqueViolation)
-            and error.diag.constraint_name == "uq_equipment_active_request"
-        ):
-            st.error("На это оборудование уже есть активная заявка.")
+        if dispatcher_only:
+            logging.getLogger(__name__).error(
+                "Ошибка административной записи в PostgreSQL (%s, SQLSTATE %s)",
+                type(error).__name__, getattr(error, "sqlstate", None),
+            )
         else:
             logging.getLogger(__name__).exception("Ошибка при выполнении запроса к PostgreSQL")
-            st.error("Не удалось выполнить запрос к базе данных. Повторите попытку позже.")
+        st.error("Не удалось выполнить запрос к базе данных. Повторите попытку позже.")
     return None
 
 

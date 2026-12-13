@@ -59,10 +59,7 @@ if employee["can_assign"]:
     pages.append(st.Page("pages/dispatch.py", title="Диспетчерская"))
 if employee["can_repair"]:
     pages.append(st.Page("pages/repairs.py", title="Мои ремонты"))
-pages.extend(
-    [
-        st.Page("pages/references.py", title="Справочники"),
-        st.Page("pages/reports.py", title="Отчёты"),
-    ]
-)
+if employee["can_assign"]:
+    pages.append(st.Page("pages/references.py", title="Справочники"))
+pages.append(st.Page("pages/reports.py", title="Отчёты"))
 st.navigation(pages).run()
