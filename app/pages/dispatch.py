@@ -1,29 +1,37 @@
 import streamlit as st
 
-from db import query_db
+from db import PRIORITY_ORDER, REQUEST_DETAILS, list_order, query_db, query_page
 
 
 st.title("Диспетчерская")
 if notice := st.session_state.pop("dispatch_notice", None):
-    st.session_state.pop("dispatch_request", None)
+    st.session_state.pop("dispatch_list_selection", None)
     st.success(notice)
 
-queue = query_db(
-    """
-    SELECT r.request_id, r.status, r.priority, r.created_at, r.description,
-           e.inventory_number, e.model_name, c.name AS category, technician.full_name AS technician
-    FROM repair_requests r
-    JOIN equipment e ON e.equipment_id = r.equipment_id
-    JOIN fault_categories c ON c.fault_category_id = r.fault_category_id
-    LEFT JOIN request_participants assigned
-        ON assigned.request_id = r.request_id AND assigned.role_in_request = 'TECHNICIAN'
-    LEFT JOIN employees technician ON technician.employee_id = assigned.employee_id
-    WHERE r.status IN ('NEW', 'ASSIGNED', 'IN_PROGRESS')
-    ORDER BY r.created_at DESC, r.request_id DESC
-    """
+status_column, priority_column, inventory_column = st.columns(3)
+status = status_column.selectbox(
+    "Статус", ("NEW", "ASSIGNED", "IN_PROGRESS"), index=None, placeholder="Все статусы"
 )
-if queue is None:
-    st.stop()
+priority = priority_column.selectbox(
+    "Приоритет", ("LOW", "MEDIUM", "HIGH"), index=None, placeholder="Все приоритеты"
+)
+inventory = inventory_column.text_input("Инвентарный номер").strip()
+order_by = list_order(
+    {"Дата регистрации": "created_at", "Приоритет": PRIORITY_ORDER, "Номер заявки": "request_id"},
+    "request_id",
+)
+
+queue = query_page(
+    REQUEST_DETAILS + """
+    WHERE r.status IN ('NEW', 'ASSIGNED', 'IN_PROGRESS')
+      AND (%(status)s::text IS NULL OR r.status = %(status)s)
+      AND (%(priority)s::text IS NULL OR r.priority = %(priority)s)
+      AND strpos(lower(e.inventory_number), lower(%(inventory)s)) > 0
+    """,
+    {"status": status, "priority": priority, "inventory": inventory},
+    order_by,
+    "dispatch_list",
+)
 
 if queue:
     st.dataframe(
@@ -46,12 +54,15 @@ if queue:
     )
 
 new_requests = {row["request_id"]: row for row in queue if row["status"] == "NEW"}
-previous_request = st.session_state.get("dispatch_request")
+previous_request = st.session_state.get("dispatch_list_selection")
 if previous_request is not None and previous_request not in new_requests:
-    st.session_state.pop("dispatch_request")
-    st.warning(f"Заявка №{previous_request} уже обработана или недоступна для назначения.")
+    st.session_state.pop("dispatch_list_selection")
+    st.warning(f"Заявка №{previous_request} уже обработана или ушла с текущей страницы.")
 if not new_requests:
-    st.info("Новых заявок для назначения нет.")
+    if queue:
+        st.info("На этой странице нет новых заявок для назначения.")
+    else:
+        st.info("Заявки по выбранным условиям не найдены.")
     st.stop()
 
 st.subheader("Назначение техника")
@@ -59,7 +70,7 @@ request_id = st.selectbox(
     "Заявка NEW",
     new_requests,
     index=None,
-    key="dispatch_request",
+    key="dispatch_list_selection",
     format_func=lambda value: f"№{value} · {new_requests[value]['inventory_number']}",
 )
 if request_id not in new_requests:

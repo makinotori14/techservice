@@ -1,6 +1,6 @@
 import streamlit as st
 
-from db import get_employee_requests, get_repair_works, query_db
+from db import get_employee_requests, get_repair_works, list_order, query_db
 
 
 st.title("Мои ремонты")
@@ -8,11 +8,13 @@ if notice := st.session_state.pop("repair_notice", None):
     st.success(notice)
 
 employee_id = st.session_state["employee"]["employee_id"]
-requests = get_employee_requests(employee_id, "TECHNICIAN")
-if requests is None:
-    st.stop()
+status = st.selectbox(
+    "Статус", ("ASSIGNED", "IN_PROGRESS", "CLOSED"), index=None, placeholder="Все статусы"
+)
+order_by = list_order({"Дата регистрации": "created_at", "Номер заявки": "request_id"}, "request_id")
+requests = get_employee_requests(employee_id, "TECHNICIAN", status, order_by, "repairs_list")
 if not requests:
-    st.info("У вас пока нет назначенных заявок.")
+    st.info("Ремонты по выбранным условиям не найдены.")
     st.stop()
 
 st.dataframe(
@@ -30,7 +32,7 @@ st.dataframe(
 )
 by_id = {row["request_id"]: row for row in requests}
 request_id = st.selectbox(
-    "Карточка ремонта", by_id, key="repair_request", format_func=lambda value: f"№{value}"
+    "Карточка ремонта", by_id, key="repairs_list_selection", format_func=lambda value: f"№{value}"
 )
 if request_id not in by_id:
     st.stop()
