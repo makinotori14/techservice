@@ -30,13 +30,4 @@ except (KeyError, ValueError, psycopg.Error):
 else:
     st.dataframe(equipment, hide_index=True, width="stretch")
 
-st.subheader("Новая заявка")
-with st.form("equipment_request_form"):
-    st.text_input("Инвентарный номер оборудования")
-    st.text_input("Категория неисправности")
-    st.selectbox("Приоритет", ["Низкий", "Обычный", "Высокий"], index=1)
-    st.text_area("Описание неисправности")
-    submitted = st.form_submit_button("Отправить заявку")
-
-if submitted:
-    st.info("Форма пока не подключена. Заявка не сохранена.")
+st.page_link("pages/requests.py", label="Подать заявку на ремонт")
