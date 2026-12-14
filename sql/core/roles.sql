@@ -42,17 +42,26 @@ TO {app_role};
 GRANT INSERT ON TABLE public.audit_log TO {app_role};
 GRANT USAGE ON SEQUENCE public.audit_log_audit_id_seq TO {app_role};
 
+-- Аналитические представления и сводка по категориям: только чтение
+GRANT SELECT ON TABLE
+    public.v_request_card, public.v_request_workload, public.mv_category_summary
+TO {app_role};
+
 -- Изменение жизненного цикла заявок только через бизнес-функции
 REVOKE ALL ON FUNCTION
     public.create_request(BIGINT, BIGINT, BIGINT, TEXT, VARCHAR),
     public.assign_request(BIGINT, BIGINT, BIGINT),
+    public.cancel_request(BIGINT, BIGINT),
     public.add_repair_work(BIGINT, BIGINT, VARCHAR, TEXT, INTEGER),
-    public.complete_request(BIGINT, BIGINT, VARCHAR, TEXT)
+    public.complete_request(BIGINT, BIGINT, VARCHAR, TEXT),
+    public.refresh_category_summary()
 FROM PUBLIC;
 
 GRANT EXECUTE ON FUNCTION
     public.create_request(BIGINT, BIGINT, BIGINT, TEXT, VARCHAR),
     public.assign_request(BIGINT, BIGINT, BIGINT),
+    public.cancel_request(BIGINT, BIGINT),
     public.add_repair_work(BIGINT, BIGINT, VARCHAR, TEXT, INTEGER),
-    public.complete_request(BIGINT, BIGINT, VARCHAR, TEXT)
+    public.complete_request(BIGINT, BIGINT, VARCHAR, TEXT),
+    public.refresh_category_summary()
 TO {app_role};

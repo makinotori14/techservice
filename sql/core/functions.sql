@@ -1,4 +1,5 @@
--- Бизнес-функции жизненного цикла заявки
+-- Бизнес-функции жизненного цикла заявки: создание, назначение, работы,
+-- завершение и отмена заявителем
 --
 -- Все функции SECURITY DEFINER: роль приложения не имеет прав на таблицы
 -- repair_requests / request_participants / repair_works / repair_results,
@@ -231,6 +232,52 @@ BEGIN
     VALUES (p_request_id, p_outcome, p_conclusion);
 
     UPDATE repair_requests SET status = 'CLOSED' WHERE request_id = p_request_id;
+
+    RETURN p_request_id;
+END;
+$$;
+
+-- Отмена заявки её заявителем: доступна только в статусе NEW, до назначения
+-- техника. Переход NEW в CANCELLED разрешён триггером, история статуса и аудит
+-- пишутся триггерами автоматически
+CREATE FUNCTION public.cancel_request(
+    p_request_id BIGINT,
+    p_reporter_id BIGINT
+) RETURNS BIGINT
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $$
+DECLARE
+    v_status VARCHAR(15);
+BEGIN
+    PERFORM set_config('app.employee_id', p_reporter_id::TEXT, TRUE);
+
+    -- Блокируем строку заявки: параллельное назначение техника или вторая
+    -- отмена той же заявки ждут блокировку и получают отказ
+    SELECT r.status INTO v_status
+    FROM repair_requests r
+    WHERE r.request_id = p_request_id
+    FOR UPDATE;
+
+    IF v_status IS NULL THEN
+        RAISE EXCEPTION 'Заявка не найдена (request_id=%)', p_request_id;
+    END IF;
+
+    IF NOT EXISTS (
+        SELECT 1 FROM request_participants p
+        WHERE p.request_id = p_request_id
+          AND p.role_in_request = 'REPORTER'
+          AND p.employee_id = p_reporter_id
+    ) THEN
+        RAISE EXCEPTION 'Отменить заявку может только её заявитель (request_id=%)', p_request_id;
+    END IF;
+
+    IF v_status <> 'NEW' THEN
+        RAISE EXCEPTION 'Отмена возможна только в статусе NEW, текущий % (request_id=%)', v_status, p_request_id;
+    END IF;
+
+    UPDATE repair_requests SET status = 'CANCELLED' WHERE request_id = p_request_id;
 
     RETURN p_request_id;
 END;

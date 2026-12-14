@@ -163,6 +163,9 @@ def generate_demo():
                         completed_at=recorded_at + timedelta(minutes=10),
                     )
 
+        # Снимок сводки по категориям после наполнения данных
+        conn.execute("SELECT public.refresh_category_summary()")
+
     print("Созданы 60 сотрудников, 200 единиц оборудования и 1 000 заявок с историей.")
     print("Почта: employee1@demo.example … employee60@demo.example; пароль: demo123")
 

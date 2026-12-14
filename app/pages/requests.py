@@ -66,6 +66,10 @@ def show_request_form(employee_id):
 
 
 st.title("Мои заявки")
+if notice := st.session_state.pop("requests_notice", None):
+    st.session_state.pop("requests_list_selection", None)
+    st.success(notice)
+
 employee_id = st.session_state["employee"]["employee_id"]
 
 st.subheader("Новая заявка")
@@ -124,6 +128,15 @@ request = by_id[request_id]
 st.text(f"Статус: {request['status']}\nОборудование: {request['inventory_number']} · {request['model_name']}")
 st.text(f"Категория: {request['category']}\nТехник: {request['technician'] or 'ещё не назначен'}")
 st.text(request["description"])
+
+if request["status"] == "NEW" and st.button("Отменить заявку"):
+    cancelled = query_db(
+        "SELECT public.cancel_request(%s, %s) AS request_id",
+        (request_id, employee_id),
+    )
+    if cancelled:
+        st.session_state["requests_notice"] = f"Заявка №{request_id} отменена."
+        st.rerun()
 
 st.subheader("Выполненные работы")
 works = get_repair_works(request_id)

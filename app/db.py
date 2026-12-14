@@ -13,9 +13,11 @@ from streamlit.connections import SQLConnection
 REQUEST_DETAILS = """
     SELECT r.request_id, r.status, r.priority, r.description, r.created_at,
            e.inventory_number, e.model_name, c.name AS category,
+           rm.building, rm.room_number,
            technician.full_name AS technician, result.outcome, result.conclusion
     FROM repair_requests r
     JOIN equipment e ON e.equipment_id = r.equipment_id
+    JOIN rooms rm ON rm.room_id = e.room_id
     JOIN fault_categories c ON c.fault_category_id = r.fault_category_id
     LEFT JOIN request_participants assigned
         ON assigned.request_id = r.request_id AND assigned.role_in_request = 'TECHNICIAN'

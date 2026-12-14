@@ -1,4 +1,9 @@
-"""Одноразовое создание таблиц и выделенной роли приложения."""
+"""Одноразовое создание таблиц и выделенной роли приложения.
+
+SQL-файлы читаются с кодировкой utf-8-sig: она снимает BOM, который
+Windows-редакторы добавляют в начало файла. PostgreSQL такой символ
+считает частью команды и отвечает синтаксической ошибкой 42601.
+"""
 
 import os
 from pathlib import Path
@@ -22,12 +27,18 @@ def setup_db() -> None:
     ) as conn:
         conn.execute("SET LOCAL search_path TO public, pg_catalog")
         # Единая миграция: схема, затем бизнес-функции и триггеры, затем права
-        conn.execute((ROOT / "sql" / "core" / "schema.sql").read_text(encoding="utf-8"))
         conn.execute(
-            (ROOT / "sql" / "core" / "functions.sql").read_text(encoding="utf-8")
+            (ROOT / "sql" / "core" / "schema.sql").read_text(encoding="utf-8-sig")
         )
         conn.execute(
-            (ROOT / "sql" / "core" / "triggers.sql").read_text(encoding="utf-8")
+            (ROOT / "sql" / "core" / "functions.sql").read_text(encoding="utf-8-sig")
+        )
+        conn.execute(
+            (ROOT / "sql" / "core" / "triggers.sql").read_text(encoding="utf-8-sig")
+        )
+        # Аналитические представления и сводка по категориям
+        conn.execute(
+            (ROOT / "sql" / "core" / "analytics.sql").read_text(encoding="utf-8-sig")
         )
         conn.execute(
             sql.SQL("CREATE ROLE {} LOGIN PASSWORD {}").format(
@@ -35,7 +46,7 @@ def setup_db() -> None:
                 sql.Literal(os.environ["APP_DB_PASSWORD"]),
             )
         )
-        privileges = (ROOT / "sql" / "core" / "roles.sql").read_text(encoding="utf-8")
+        privileges = (ROOT / "sql" / "core" / "roles.sql").read_text(encoding="utf-8-sig")
         conn.execute(
             sql.SQL(privileges).format(
                 database=sql.Identifier(conn.info.dbname),
@@ -50,8 +61,16 @@ if __name__ == "__main__":
     except (KeyError, ValueError) as exc:
         raise SystemExit(str(exc)) from None
     except psycopg.Error as exc:
+        diag = exc.diag
+        extras = []
+        if diag.message_hint:
+            extras.append(f"подсказка: {diag.message_hint}")
+        if diag.statement_position:
+            extras.append(f"позиция символа в SQL: {diag.statement_position}")
         raise SystemExit(
-            f"Настройка БД не выполнена (SQLSTATE: {exc.sqlstate or 'нет'}). "
-            "Транзакция отменена. Скрипт предназначен только для первоначальной настройки."
+            f"Настройка БД не выполнена (SQLSTATE: {exc.sqlstate or 'нет'}: "
+            f"{diag.message_primary or exc}"
+            + ("; " + "; ".join(extras) if extras else "")
+            + "). Транзакция отменена. Скрипт предназначен только для первоначальной настройки."
         ) from None
     print("Таблицы и роль приложения созданы.")

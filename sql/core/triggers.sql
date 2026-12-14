@@ -20,7 +20,7 @@ CREATE TABLE audit_log (
     CONSTRAINT ck_audit_log_operation CHECK (operation IN ('INSERT', 'UPDATE', 'DELETE'))
 );
 
-CREATE TABLE request_status_history (.dockerignore
+CREATE TABLE request_status_history (
     history_id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     request_id BIGINT NOT NULL
         REFERENCES repair_requests (request_id) ON DELETE CASCADE ON UPDATE RESTRICT,
@@ -72,7 +72,7 @@ BEGIN
     INSERT INTO audit_log (table_name, record_id, operation, actor_id, old_data, new_data)
     VALUES (
         TG_TABLE_NAME,
-        (COALESCE(v_new в> TG_ARGV[0], v_old в> TG_ARGV[0]))::BIGINT,
+        (COALESCE(v_new->>TG_ARGV[0], v_old->>TG_ARGV[0]))::BIGINT,
         TG_OP,
         current_actor_id(),
         v_old,

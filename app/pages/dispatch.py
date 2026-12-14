@@ -38,13 +38,15 @@ if queue:
         queue,
         column_order=(
             "request_id", "status", "inventory_number", "model_name",
-            "category", "priority", "technician", "created_at",
+            "building", "room_number", "category", "priority", "technician", "created_at",
         ),
         column_config={
             "request_id": "Заявка",
             "status": "Статус",
             "inventory_number": "Инвентарный номер",
             "model_name": "Модель",
+            "building": "Корпус",
+            "room_number": "Помещение",
             "category": "Категория",
             "priority": "Приоритет",
             "technician": "Техник",
