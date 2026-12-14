@@ -5,6 +5,9 @@ from sqlalchemy.exc import SQLAlchemyError
 from db import get_connection
 
 
+AUTH_COOKIE_NAME = "techservice_auth"
+
+
 def get_authenticator():
     try:
         employees = get_connection().query(
@@ -27,7 +30,7 @@ def get_authenticator():
     }
     auth = stauth.Authenticate(
         credentials,
-        cookie_name="techservice_auth",
+        cookie_name=AUTH_COOKIE_NAME,
         cookie_key=st.secrets["auth"]["cookie_key"],
         cookie_expiry_days=1,
         auto_hash=False,
