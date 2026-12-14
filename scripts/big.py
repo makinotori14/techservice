@@ -50,8 +50,8 @@ DEPARTMENT_NAMES = (
     "ИТ-служба",
     "Бухгалтерия",
     "Отдел кадров",
-    "Учебный отдел",
-    "Деканат",
+    "Маркетинг",
+    "Логистика",
 )
 EQUIPMENT_TYPES = (
     ("Компьютер", ("Lenovo ThinkCentre M70s", "HP ProDesk 400", "Acer Veriton X2630")),

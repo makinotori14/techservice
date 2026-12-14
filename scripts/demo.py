@@ -35,7 +35,7 @@ def generate_demo():
     ) as conn:
         departments = [
             insert(conn, "department", name=name)
-            for name in ("ИТ-служба", "Бухгалтерия", "Отдел кадров", "Учебный отдел", "Деканат")
+            for name in ("ИТ-служба", "Бухгалтерия", "Отдел кадров", "Маркетинг", "Логистика")
         ]
         employees = []
         for i in range(60):
