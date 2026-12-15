@@ -1,0 +1,5 @@
+inventory_number;category;reporter_email;description;priority
+DEMO-00004;Не включается;employee16@demo.example;Не реагирует на кнопку питания.;HIGH
+DEMO-00005;Нестабильная работа;employee17@demo.example;Периодически зависает во время работы.;MEDIUM
+DEMO-00009;Самопроизвольное отключение;employee18@demo.example;Отключается через несколько минут после включения.;LOW
+DEMO-00010;Нестабильная работа;employee19@demo.example;"При работе возникают ошибки; после перезапуска проблема повторяется.";
