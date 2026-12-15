@@ -49,6 +49,7 @@ services:
       - "127.0.0.1:${APP_PORT:-8501}:8501"
     volumes:
       - ./app:/workspace/app:ro
+      - ./data:/workspace/data:ro
       - ./.streamlit:/workspace/.streamlit:ro
     depends_on:
       postgres:

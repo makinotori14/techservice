@@ -57,6 +57,7 @@ pages = [
 ]
 if employee["can_assign"]:
     pages.append(st.Page("pages/dispatch.py", title="Диспетчерская"))
+    pages.append(st.Page("pages/import_requests.py", title="Импорт заявок"))
 if employee["can_repair"]:
     pages.append(st.Page("pages/repairs.py", title="Мои ремонты"))
 if employee["can_assign"]:

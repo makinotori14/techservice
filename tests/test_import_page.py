@@ -1,0 +1,79 @@
+import sys
+import unittest
+from pathlib import Path
+from types import ModuleType
+from unittest.mock import Mock, patch
+
+import streamlit as st
+from streamlit.testing.v1 import AppTest
+
+
+ROOT = Path(__file__).resolve().parent.parent
+PAGE = ROOT / "app" / "pages" / "import_requests.py"
+
+
+class ImportPageTests(unittest.TestCase):
+    def page(self, employee=None):
+        page = AppTest.from_file(str(PAGE))
+        if employee is not None:
+            page.session_state["employee"] = employee
+        return page
+
+    def test_requires_logged_in_employee(self):
+        page = self.page().run()
+        self.assertFalse(page.exception)
+        self.assertEqual(len(page.error), 1)
+        self.assertFalse(page.get("download_button"))
+        self.assertFalse(page.get("file_uploader"))
+
+    def test_requires_dispatcher(self):
+        page = self.page({"can_assign": False}).run()
+        self.assertFalse(page.exception)
+        self.assertEqual(len(page.error), 1)
+        self.assertFalse(page.get("download_button"))
+        self.assertFalse(page.get("file_uploader"))
+
+    def test_dispatcher_can_download_example_and_select_csv(self):
+        with patch("streamlit.download_button", wraps=st.download_button) as download:
+            page = self.page({"can_assign": True}).run()
+        self.assertFalse(page.exception)
+        self.assertFalse(page.error)
+        self.assertEqual(page.title[0].value, "Импорт заявок")
+        self.assertEqual(download.call_args.args[0], "Скачать шаблон")
+        self.assertEqual(download.call_args.kwargs["data"], (ROOT / "data" / "requests_example.csv").read_bytes())
+        self.assertEqual(download.call_args.kwargs["file_name"], "requests_example.csv")
+        self.assertEqual(len(page.get("file_uploader")), 1)
+        self.assertFalse(page.info)
+
+    def test_upload_only_shows_placeholder(self):
+        # Содержимое файла не должно читаться или обрабатываться заглушкой.
+        with patch("streamlit.file_uploader", return_value=object()) as upload:
+            page = self.page({"can_assign": True}).run()
+        self.assertFalse(page.exception)
+        self.assertFalse(page.error)
+        self.assertEqual(upload.call_args.kwargs["type"], ["csv"])
+        self.assertEqual([message.value for message in page.info], ["пока импорт не работает :p"])
+
+    def test_navigation_only_offers_import_to_dispatcher(self):
+        for can_assign in (False, True):
+            with self.subTest(can_assign=can_assign):
+                employees = {
+                    "test@example.com": {
+                        "employee_id": 1, "full_name": "Тестовый сотрудник",
+                        "is_active": True, "can_assign": can_assign, "can_repair": False,
+                    },
+                }
+                auth_module = ModuleType("auth")
+                auth_module.AUTH_COOKIE_NAME = "techservice_auth"
+                auth_module.get_authenticator = Mock(return_value=(Mock(), employees))
+                page = AppTest.from_file(str(ROOT / "app" / "main.py"))
+                page.session_state["authentication_status"] = True
+                page.session_state["username"] = "test@example.com"
+                with patch.dict(sys.modules, {"auth": auth_module}), patch("streamlit.navigation") as navigation:
+                    page.run()
+                self.assertFalse(page.exception)
+                pages = navigation.call_args.args[0]
+                titles = [entry.title for entry in pages]
+                self.assertEqual("Импорт заявок" in titles, can_assign)
+                if can_assign:
+                    self.assertEqual(titles.index("Импорт заявок"), titles.index("Диспетчерская") + 1)
