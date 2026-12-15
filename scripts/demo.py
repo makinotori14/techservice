@@ -116,6 +116,18 @@ def generate_demo():
                     employee_id=fake.random_element(employees),
                     recorded_at=created_at,
                 )
+                if status == "CANCELLED":
+                    # При INSERT в итоговом статусе триггер истории не срабатывает.
+                    conn.execute(
+                        """
+                        INSERT INTO request_status_history
+                            (request_id, from_status, to_status, actor_id, changed_at)
+                        SELECT request_id, 'NEW', 'CANCELLED', employee_id, %s
+                        FROM request_participants
+                        WHERE request_id = %s AND role_in_request = 'REPORTER'
+                        """,
+                        (created_at + timedelta(hours=1), request_id),
+                    )
                 if status in ("NEW", "CANCELLED"):
                     continue
 

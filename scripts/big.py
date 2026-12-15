@@ -248,6 +248,7 @@ def generate_meta(rng, equipment_count, types, faults, employees):
                 "reporter": rng.randrange(len(employees)),
                 "works": [],
                 "result": None,
+                "cancelled_at": created_at + timedelta(hours=1) if status == "CANCELLED" else None,
             }
 
             if status not in ("NEW", "CANCELLED"):
@@ -258,7 +259,9 @@ def generate_meta(rng, equipment_count, types, faults, employees):
                 recorded_at = created_at + timedelta(hours=rng.randint(1, 8))
                 meta["assigned_at"] = recorded_at
 
-                if status == "IN_PROGRESS":
+                if status == "ASSIGNED":
+                    kinds = []
+                elif status == "IN_PROGRESS":
                     kinds = ["DIAGNOSTICS"] + (["REPAIR"] if rng.random() < 0.5 else [])
                 else:
                     kinds = ["DIAGNOSTICS", "REPAIR", "TEST"]
@@ -432,6 +435,23 @@ def generate_big(requests_target, seed):
                     if meta["result"] is not None:
                         outcome, conclusion, completed_at = meta["result"]
                         copy.write_row((request_id, outcome, conclusion, completed_at))
+
+            # Заявки загружаются сразу в итоговом статусе, UPDATE-триггер
+            # истории не срабатывает. Дата отмены нужна для исторической очереди Q7.
+            with cur.copy(
+                "COPY request_status_history "
+                "(request_id, from_status, to_status, actor_id, changed_at) FROM STDIN"
+            ) as copy:
+                for meta, request_id in zip(requests_meta, request_ids):
+                    if meta["cancelled_at"] is not None:
+                        copy.write_row((
+                            request_id, "NEW", "CANCELLED",
+                            employees[meta["reporter"]], meta["cancelled_at"],
+                        ))
+
+        # Обновление входит в ту же транзакцию: снимок и исходные данные
+        # становятся видны вместе; ошибка REFRESH откатывает всё наполнение.
+        conn.execute("SELECT public.refresh_category_summary()")
 
     works_total = sum(len(meta["works"]) for meta in requests_meta)
     participants_total = len(requests_meta) + sum(
