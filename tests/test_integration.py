@@ -105,7 +105,43 @@ class TechserviceIntegrationTests(unittest.TestCase):
     def test_create_request(self):
         request_id = self.create_request()
         self.assertEqual(self.status(request_id), "NEW")
+        self.assertEqual(
+            self.value("SELECT priority FROM repair_requests WHERE request_id = %s", (request_id,)), "MEDIUM"
+        )
         self.assertEqual(self.participants(request_id), [("REPORTER", self.reporter)])
+
+    def test_create_request_with_null_priority(self):
+        request_id = self.value(
+            "SELECT public.create_request(%s, %s, %s, 'Неисправность', %s)",
+            (self.reporter, self.equipment, self.category, None),
+        )
+        self.assertEqual(
+            self.value("SELECT priority FROM repair_requests WHERE request_id = %s", (request_id,)), "MEDIUM"
+        )
+
+    def test_create_request_with_explicit_priority(self):
+        for priority in ("LOW", "MEDIUM", "HIGH"):
+            with self.subTest(priority=priority):
+                equipment = self.create_equipment(f"TEST-{uuid4().hex}")
+                request_id = self.value(
+                    "SELECT public.create_request(%s, %s, %s, 'Неисправность', %s)",
+                    (self.reporter, equipment, self.category, priority),
+                )
+                self.assertEqual(
+                    self.value("SELECT priority FROM repair_requests WHERE request_id = %s", (request_id,)), priority
+                )
+
+    def test_empty_or_invalid_priority_is_rejected(self):
+        for priority in ("", "URGENT"):
+            with self.subTest(priority=priority):
+                with self.assertRaises(psycopg.errors.CheckViolation), self.conn.transaction():
+                    self.value(
+                        "SELECT public.create_request(%s, %s, %s, 'Неисправность', %s)",
+                        (self.reporter, self.equipment, self.category, priority),
+                    )
+                self.assertEqual(
+                    self.value("SELECT count(*) FROM repair_requests WHERE equipment_id = %s", (self.equipment,)), 0
+                )
 
     def test_duplicate_active_request_rolls_back(self):
         request_id = self.create_request()

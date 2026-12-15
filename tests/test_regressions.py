@@ -4,9 +4,11 @@ import random
 import re
 import unittest
 from contextlib import contextmanager, redirect_stdout
+from pathlib import Path
 from unittest.mock import patch
 from uuid import uuid4
 
+import bcrypt
 import psycopg
 from psycopg import sql
 from psycopg.conninfo import conninfo_to_dict
@@ -147,6 +149,63 @@ class DatabaseRegressionTests(unittest.TestCase):
             return self.conn.execute(MONTHLY_FLOW, {"date_from": date_from, "date_to": date_to}).fetchall()
         finally:
             self.conn.execute("RESET ROLE")
+
+    def assert_priority_uses_column_default(self):
+        department = self.conn.execute(
+            "INSERT INTO departments (name) VALUES (%s) RETURNING department_id",
+            (f"Отдел {self.suffix}",),
+        ).fetchone()["department_id"]
+        reporter = self.conn.execute(
+            """
+            INSERT INTO employees (department_id, full_name, email, password_hash)
+            VALUES (%s, 'Заявитель', %s, %s) RETURNING employee_id
+            """,
+            (department, f"{self.suffix}@test.example", bcrypt.hashpw(b"test", bcrypt.gensalt()).decode("ascii")),
+        ).fetchone()["employee_id"]
+
+        # Изменяем DEFAULT только в тестовой транзакции. Если функция
+        # захардкодит MEDIUM, случаи без приоритета больше не пройдут.
+        self.conn.execute("ALTER TABLE repair_requests ALTER COLUMN priority SET DEFAULT 'LOW'")
+        for priority_args, expected in (((), "LOW"), ((None,), "LOW"), (("HIGH",), "HIGH"), (("MEDIUM",), "MEDIUM")):
+            with self.subTest(priority_args=priority_args):
+                equipment = self.conn.execute(
+                    """
+                    INSERT INTO equipment (inventory_number, equipment_type_id, room_id, model_name)
+                    VALUES (%s, %s, %s, 'Модель') RETURNING equipment_id
+                    """,
+                    (f"TEST-{uuid4().hex}", self.equipment_type, self.room),
+                ).fetchone()["equipment_id"]
+                params = (reporter, equipment, self.category, "Неисправность") + priority_args
+                statement = sql.SQL("SELECT public.create_request({}) AS request_id").format(
+                    sql.SQL(", ").join(sql.Placeholder() for _ in params)
+                )
+                self.conn.execute(sql.SQL("SET LOCAL ROLE {}").format(sql.Identifier(self.app_role)))
+                try:
+                    request = self.conn.execute(statement, params).fetchone()["request_id"]
+                    priority = self.conn.execute(
+                        "SELECT priority FROM repair_requests WHERE request_id = %s", (request,)
+                    ).fetchone()["priority"]
+                    self.assertEqual(priority, expected)
+                finally:
+                    self.conn.execute("RESET ROLE")
+
+    def test_request_priority_uses_column_default(self):
+        self.assert_priority_uses_column_default()
+
+    def test_priority_function_update_preserves_data_and_permissions(self):
+        self.create_request("2100-01-01")
+        before = self.conn.execute("SELECT * FROM repair_requests ORDER BY request_id").fetchall()
+        metadata_sql = """
+            SELECT oid, proowner, proacl::text, prosecdef, proconfig
+            FROM pg_proc
+            WHERE oid = 'public.create_request(bigint,bigint,bigint,text,character varying)'::regprocedure
+        """
+        metadata = self.conn.execute(metadata_sql).fetchone()
+        update = Path(__file__).resolve().parent.parent / "sql" / "updates" / "request_priority_default.sql"
+        self.conn.execute(update.read_text(encoding="utf-8-sig"))
+        self.assertEqual(self.conn.execute(metadata_sql).fetchone(), metadata)
+        self.assertEqual(self.conn.execute("SELECT * FROM repair_requests ORDER BY request_id").fetchall(), before)
+        self.assert_priority_uses_column_default()
 
     def test_monthly_opening_balance_cancellations_and_empty_month(self):
         self.create_request("2099-12-10", "CLOSED", "2100-01-10")

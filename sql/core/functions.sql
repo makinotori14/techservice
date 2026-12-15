@@ -16,12 +16,13 @@
 -- это контролируют ограничения БД (FK, CHECK, частичный уникальный индекс)
 
 -- Создание заявки сотрудником, заявка со статусом NEW и запись заявителя
+-- NULL / отсутствие приоритета означает использование DEFAULT столбца таблицы
 CREATE FUNCTION public.create_request(
     p_reporter_id BIGINT,
     p_equipment_id BIGINT,
     p_fault_category_id BIGINT,
     p_description TEXT,
-    p_priority VARCHAR DEFAULT 'MEDIUM'
+    p_priority VARCHAR DEFAULT NULL
 ) RETURNS BIGINT
 LANGUAGE plpgsql
 SECURITY DEFINER
@@ -46,9 +47,15 @@ BEGIN
         RAISE EXCEPTION 'Оборудование не найдено или выведено из эксплуатации (equipment_id=%)', p_equipment_id;
     END IF;
 
-    INSERT INTO repair_requests (equipment_id, fault_category_id, description, priority, status)
-    VALUES (p_equipment_id, p_fault_category_id, p_description, p_priority, 'NEW')
-    RETURNING request_id INTO v_request_id;
+    IF p_priority IS NULL THEN
+        INSERT INTO repair_requests (equipment_id, fault_category_id, description, status)
+        VALUES (p_equipment_id, p_fault_category_id, p_description, 'NEW')
+        RETURNING request_id INTO v_request_id;
+    ELSE
+        INSERT INTO repair_requests (equipment_id, fault_category_id, description, priority, status)
+        VALUES (p_equipment_id, p_fault_category_id, p_description, p_priority, 'NEW')
+        RETURNING request_id INTO v_request_id;
+    END IF;
 
     INSERT INTO request_participants (request_id, role_in_request, employee_id)
     VALUES (v_request_id, 'REPORTER', p_reporter_id);
