@@ -9,6 +9,7 @@ from reports_sql import (
     CLOSED_DURATION,
     EMPLOYEE_REQUESTS,
     EQUIPMENT_WITHOUT_ACTIVE_REQUEST,
+    EQUIPMENT_WITH_ACTIVE_REQUEST,
     MONTHLY_FLOW,
     REQUEST_CARD,
     TECHNICIAN_RATING,
@@ -122,14 +123,22 @@ show_report(
     "Ни одна категория не превысила порог.",
 )
 
-st.subheader("Действующее оборудование без активной заявки")
-st.caption("Q4 · NOT EXISTS: обратный фильтр через EXISTS")
-search = st.text_input("Инвентарный номер или модель", key="rep_search")
-available = query_db(
-    EQUIPMENT_WITHOUT_ACTIVE_REQUEST, {"search": search.strip(), "limit": 100}
+st.subheader("Действующее оборудование")
+st.caption("Q4 · отбор по активной заявке через NOT EXISTS и EXISTS")
+request_filter = st.radio(
+    "Активная заявка",
+    ("Без активной заявки", "С активной заявкой"),
+    horizontal=True,
 )
+search = st.text_input("Инвентарный номер или модель", key="rep_search")
+equipment_query = (
+    EQUIPMENT_WITH_ACTIVE_REQUEST
+    if request_filter == "С активной заявкой"
+    else EQUIPMENT_WITHOUT_ACTIVE_REQUEST
+)
+equipment = query_db(equipment_query, {"search": search.strip(), "limit": 100})
 show_report(
-    available,
+    equipment,
     {
         "inventory_number": "Инвентарный номер",
         "model_name": "Модель",
@@ -137,7 +146,7 @@ show_report(
         "building": "Корпус",
         "room_number": "Помещение",
     },
-    "Свободного оборудования по этому поиску нет.",
+    "Оборудование по выбранным условиям не найдено.",
 )
 
 st.subheader("Трудозатраты по заявкам за период")

@@ -47,16 +47,15 @@ CATEGORY_OVER_THRESHOLD = """
     ORDER BY requests_cnt DESC, c.name
 """
 
-# Q4: действующее оборудование без активной заявки - NOT EXISTS,
-# обратный фильтр через EXISTS
-EQUIPMENT_WITHOUT_ACTIVE_REQUEST = """
+# Q4: действующее оборудование с активной заявкой или без неё
+_EQUIPMENT_BY_ACTIVE_REQUEST = """
     SELECT e.inventory_number, e.model_name, t.name AS equipment_type,
            rm.building, rm.room_number
     FROM equipment e
     JOIN equipment_types t ON t.equipment_type_id = e.equipment_type_id
     JOIN rooms rm ON rm.room_id = e.room_id
     WHERE e.is_active
-      AND NOT EXISTS (
+      AND {existence_check} (
           SELECT 1 FROM repair_requests r
           WHERE r.equipment_id = e.equipment_id
             AND r.status IN ('NEW', 'ASSIGNED', 'IN_PROGRESS')
@@ -66,6 +65,8 @@ EQUIPMENT_WITHOUT_ACTIVE_REQUEST = """
     ORDER BY e.inventory_number, e.equipment_id
     LIMIT %(limit)s
 """
+EQUIPMENT_WITHOUT_ACTIVE_REQUEST = _EQUIPMENT_BY_ACTIVE_REQUEST.format(existence_check="NOT EXISTS")
+EQUIPMENT_WITH_ACTIVE_REQUEST = _EQUIPMENT_BY_ACTIVE_REQUEST.format(existence_check="EXISTS")
 
 # Q5: работы и затраченное время по заявкам за период - данные
 # VIEW v_request_workload, доля от трудозатрат периода через подзапрос
