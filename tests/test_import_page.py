@@ -85,6 +85,7 @@ class ImportPageTests(unittest.TestCase):
             page = self.page({"can_assign": True}).run()
             page.button[0].click().run()
             self.assertFalse(page.exception)
+            self.assertTrue(page.button[0].disabled)
             self.assertIn("Принято заявок: 1. Отклонено строк: 1.", page.success[0].value)
             self.assertEqual(page.expander[0].label, "Ошибки импорта (1)")
             self.assertFalse(page.expander[0].proto.expanded)

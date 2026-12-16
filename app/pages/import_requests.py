@@ -68,6 +68,7 @@ if st.button("Импортировать", disabled=completed) and not completed
             with psycopg.connect(**db_settings()) as conn:
                 result = import_requests(conn, rows, employee["employee_id"], st.session_state.get("username"))
         st.session_state["request_import_result"] = result
+        st.rerun()
     except ImportPermissionError as error:
         st.session_state["request_import_failure"] = str(error)
     except (psycopg.errors.UndefinedFunction, psycopg.errors.InsufficientPrivilege):
