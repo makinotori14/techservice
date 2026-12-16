@@ -15,7 +15,8 @@ from psycopg.conninfo import conninfo_to_dict
 from psycopg.rows import dict_row, tuple_row
 
 from app.reports_sql import MONTHLY_FLOW
-from scripts import big, demo
+from app.request_import import CsvRow, import_requests
+from scripts import big, demo, update_import
 
 
 class BigMetadataTests(unittest.TestCase):
@@ -192,6 +193,37 @@ class DatabaseRegressionTests(unittest.TestCase):
     def test_request_priority_uses_column_default(self):
         self.assert_priority_uses_column_default()
 
+    def test_import_empty_priority_uses_column_default(self):
+        self.run_generator(big, big.generate_big, 200, 2026)
+        actor = self.conn.execute("SELECT employee_id, email FROM employees WHERE can_assign LIMIT 1").fetchone()
+        reporter = self.conn.execute("SELECT email FROM employees WHERE NOT can_assign AND NOT can_repair LIMIT 1").fetchone()
+        category = self.conn.execute(
+            "SELECT name FROM fault_categories WHERE fault_category_id = %s", (self.category,)
+        ).fetchone()["name"]
+        inventory = f"TEST-{uuid4().hex}"
+        self.conn.execute(
+            """
+            INSERT INTO equipment (inventory_number, equipment_type_id, room_id, model_name)
+            VALUES (%s, %s, %s, 'Модель')
+            """,
+            (inventory, self.equipment_type, self.room),
+        )
+        self.conn.execute("ALTER TABLE repair_requests ALTER COLUMN priority SET DEFAULT 'LOW'")
+        rows = [CsvRow(2, {
+            "inventory_number": inventory, "category": category, "reporter_email": reporter["email"],
+            "description": "Неисправность", "priority": "",
+        })]
+        self.conn.execute(sql.SQL("SET LOCAL ROLE {}").format(sql.Identifier(self.app_role)))
+        try:
+            result = import_requests(self.conn, rows, actor["employee_id"], actor["email"])
+            self.assertEqual(result["rejected"], [])
+            request_id = result["accepted"][0]["request_id"]
+            self.assertEqual(self.conn.execute(
+                "SELECT priority FROM repair_requests WHERE request_id = %s", (request_id,)
+            ).fetchone()["priority"], "LOW")
+        finally:
+            self.conn.execute("RESET ROLE")
+
     def test_priority_function_update_preserves_data_and_permissions(self):
         self.create_request("2100-01-01")
         before = self.conn.execute("SELECT * FROM repair_requests ORDER BY request_id").fetchall()
@@ -205,6 +237,33 @@ class DatabaseRegressionTests(unittest.TestCase):
         self.conn.execute(update.read_text(encoding="utf-8-sig"))
         self.assertEqual(self.conn.execute(metadata_sql).fetchone(), metadata)
         self.assertEqual(self.conn.execute("SELECT * FROM repair_requests ORDER BY request_id").fetchall(), before)
+        self.assert_priority_uses_column_default()
+
+    def test_import_update_existing_database_preserves_data_and_permissions(self):
+        self.create_request("2100-01-01")
+        root = Path(__file__).resolve().parent.parent
+        # Воспроизводим предыдущую версию БД в тестовой транзакции:
+        # старая create_request без общей операции создания от другого автора.
+        self.conn.execute((root / "sql" / "updates" / "request_priority_default.sql").read_text(encoding="utf-8-sig"))
+        self.conn.execute("DROP FUNCTION public.create_request_as(bigint,bigint,bigint,bigint,text,varchar)")
+        metadata_sql = """
+            SELECT oid, proowner, proacl::text, prosecdef, proconfig
+            FROM pg_proc WHERE oid = 'public.create_request(bigint,bigint,bigint,text,varchar)'::regprocedure
+        """
+        metadata = self.conn.execute(metadata_sql).fetchone()
+        before = self.conn.execute("SELECT * FROM repair_requests ORDER BY request_id").fetchall()
+        for _ in range(2):
+            self.run_generator(update_import, update_import.update_import)
+            self.assertEqual(self.conn.execute(metadata_sql).fetchone(), metadata)
+            self.assertEqual(self.conn.execute("SELECT * FROM repair_requests ORDER BY request_id").fetchall(), before)
+        self.assertTrue(self.conn.execute("""
+            SELECT has_function_privilege(%s, 'public.create_request_as(bigint,bigint,bigint,bigint,text,varchar)', 'EXECUTE') AS allowed
+        """, (self.app_role,)).fetchone()["allowed"])
+        self.assertEqual(self.conn.execute("""
+            SELECT count(*) AS public_grants FROM pg_proc p, aclexplode(p.proacl) a
+            WHERE p.oid = 'public.create_request_as(bigint,bigint,bigint,bigint,text,varchar)'::regprocedure
+              AND a.grantee = 0
+        """).fetchone()["public_grants"], 0)
         self.assert_priority_uses_column_default()
 
     def test_monthly_opening_balance_cancellations_and_empty_month(self):
@@ -290,6 +349,7 @@ class DatabaseRegressionTests(unittest.TestCase):
         settings = {
             "POSTGRES_HOST": connection.info.host, "POSTGRES_PORT": str(connection.info.port),
             "POSTGRES_DB": self.database, "POSTGRES_USER": connection.info.user,
+            "APP_DB_USER": self.app_role,
             "POSTGRES_PASSWORD": "unused_by_patched_connect",
         }
         with (

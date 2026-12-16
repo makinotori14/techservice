@@ -1,22 +1,33 @@
+import io
 import sys
 import unittest
 from pathlib import Path
-from types import ModuleType
 from unittest.mock import Mock, patch
 
 import streamlit as st
 from streamlit.testing.v1 import AppTest
 
-
 ROOT = Path(__file__).resolve().parent.parent
 PAGE = ROOT / "app" / "pages" / "import_requests.py"
+# Те же пути импорта, что при запуске Streamlit app/main.py.
+sys.path.insert(0, str(ROOT / "app"))
+import auth
+import db
+import request_import
 
 
 class ImportPageTests(unittest.TestCase):
+    def setUp(self):
+        settings = patch.object(db, "db_settings", return_value={})
+        settings.start()
+        self.addCleanup(settings.stop)
+
     def page(self, employee=None):
         page = AppTest.from_file(str(PAGE))
         if employee is not None:
-            page.session_state["employee"] = employee
+            page.session_state["employee"] = {"employee_id": 1, **employee}
+            page.session_state["username"] = "test@example.com"
+            page.session_state["authentication_status"] = True
         return page
 
     def test_requires_logged_in_employee(self):
@@ -45,14 +56,65 @@ class ImportPageTests(unittest.TestCase):
         self.assertEqual(len(page.get("file_uploader")), 1)
         self.assertFalse(page.info)
 
-    def test_upload_only_shows_placeholder(self):
-        # Содержимое файла не должно читаться или обрабатываться заглушкой.
-        with patch("streamlit.file_uploader", return_value=object()) as upload:
+    def test_upload_only_previews_without_writing(self):
+        content = (ROOT / "data" / "requests_example.csv").read_bytes()
+        with (
+            patch("streamlit.file_uploader", return_value=io.BytesIO(content)) as upload,
+            patch.object(request_import, "import_requests") as backend,
+            patch("psycopg.connect") as connect,
+        ):
             page = self.page({"can_assign": True}).run()
         self.assertFalse(page.exception)
         self.assertFalse(page.error)
         self.assertEqual(upload.call_args.kwargs["type"], ["csv"])
-        self.assertEqual([message.value for message in page.info], ["пока импорт не работает :p"])
+        self.assertEqual(len(page.dataframe), 1)
+        self.assertEqual(page.button[0].label, "Импортировать")
+        backend.assert_not_called()
+        connect.assert_not_called()
+
+    def test_partial_import_has_collapsed_red_row_logs_and_does_not_repeat(self):
+        result = {
+            "accepted": [{"line": 2, "inventory_number": "DEMO-00004", "request_id": 123}],
+            "rejected": [{"line": 3, "inventory_number": "DEMO-00005", "reason": "Оборудование не найдено."}],
+        }
+        with (
+            patch("streamlit.file_uploader", return_value=io.BytesIO((ROOT / "data" / "requests_example.csv").read_bytes())),
+            patch.object(request_import, "import_requests", return_value=result) as backend,
+            patch("psycopg.connect"),
+        ):
+            page = self.page({"can_assign": True}).run()
+            page.button[0].click().run()
+            self.assertFalse(page.exception)
+            self.assertIn("Принято заявок: 1. Отклонено строк: 1.", page.success[0].value)
+            self.assertEqual(page.expander[0].label, "Ошибки импорта (1)")
+            self.assertFalse(page.expander[0].proto.expanded)
+            self.assertEqual(page.expander[0].error[0].value, "Строка 3: Оборудование не найдено.")
+            page.run()
+            self.assertTrue(page.button[0].disabled)
+            self.assertEqual(len(page.success), 1)
+            backend.assert_called_once()
+            self.assertEqual(backend.call_args.args[2:], (1, "test@example.com"))
+
+    def test_invalid_csv_errors_are_hidden_in_expander(self):
+        with patch("streamlit.file_uploader", return_value=io.BytesIO(b"invalid")):
+            page = self.page({"can_assign": True}).run()
+        self.assertFalse(page.exception)
+        self.assertFalse(page.button)
+        self.assertFalse(page.expander[0].proto.expanded)
+        self.assertIn("Неверные заголовки", page.expander[0].error[0].value)
+
+    def test_denied_import_is_logged_without_success(self):
+        with (
+            patch("streamlit.file_uploader", return_value=io.BytesIO((ROOT / "data" / "requests_example.csv").read_bytes())),
+            patch.object(request_import, "import_requests", side_effect=request_import.ImportPermissionError("Права отозваны.")),
+            patch("psycopg.connect"),
+        ):
+            page = self.page({"can_assign": True}).run()
+            page.button[0].click().run()
+        self.assertFalse(page.exception)
+        self.assertFalse(page.success)
+        self.assertFalse(page.expander[0].proto.expanded)
+        self.assertEqual(page.expander[0].error[0].value, "Права отозваны.")
 
     def test_navigation_only_offers_import_to_dispatcher(self):
         for can_assign in (False, True):
@@ -63,13 +125,10 @@ class ImportPageTests(unittest.TestCase):
                         "is_active": True, "can_assign": can_assign, "can_repair": False,
                     },
                 }
-                auth_module = ModuleType("auth")
-                auth_module.AUTH_COOKIE_NAME = "techservice_auth"
-                auth_module.get_authenticator = Mock(return_value=(Mock(), employees))
                 page = AppTest.from_file(str(ROOT / "app" / "main.py"))
                 page.session_state["authentication_status"] = True
                 page.session_state["username"] = "test@example.com"
-                with patch.dict(sys.modules, {"auth": auth_module}), patch("streamlit.navigation") as navigation:
+                with patch.object(auth, "get_authenticator", return_value=(Mock(), employees)), patch("streamlit.navigation") as navigation:
                     page.run()
                 self.assertFalse(page.exception)
                 pages = navigation.call_args.args[0]

@@ -1,11 +1,16 @@
+import csv
+import io
 import os
 import re
 import unittest
+from unittest.mock import patch
 from uuid import uuid4
 
 import bcrypt
 import psycopg
 from psycopg.conninfo import conninfo_to_dict
+
+from app import request_import
 
 
 class TechserviceIntegrationTests(unittest.TestCase):
@@ -101,6 +106,140 @@ class TechserviceIntegrationTests(unittest.TestCase):
             "SELECT role_in_request, employee_id FROM request_participants WHERE request_id = %s",
             (request_id,),
         ).fetchall()
+
+    def import_rows(self, rows, *, malformed_first=False):
+        category = self.value("SELECT name FROM fault_categories WHERE fault_category_id = %s", (self.category,))
+        reporter_email = self.value("SELECT email FROM employees WHERE employee_id = %s", (self.reporter,))
+        output = io.StringIO(newline="")
+        writer = csv.writer(output, delimiter=";")
+        writer.writerow(request_import.CSV_COLUMNS)
+        if malformed_first:
+            output.write("bad;row\n")
+        for values in rows:
+            row = {
+                "inventory_number": self.inventory_number, "category": category,
+                "reporter_email": reporter_email, "description": "Неисправность", "priority": "",
+                **values,
+            }
+            writer.writerow([row[field] for field in request_import.CSV_COLUMNS])
+        email = self.value("SELECT email FROM employees WHERE employee_id = %s", (self.dispatcher,))
+        return request_import.import_requests(
+            self.conn, request_import.parse_csv(output.getvalue().encode("utf-8")), self.dispatcher, email,
+        )
+
+    def test_import_partial_success_default_priority_and_audit_author(self):
+        second_inventory = f"TEST-{uuid4().hex}"
+        self.create_equipment(second_inventory)
+        result = self.import_rows([
+            {"inventory_number": "DOES-NOT-EXIST"}, {}, {},
+            {"priority": "URGENT"}, {"inventory_number": second_inventory, "priority": "HIGH"},
+        ])
+        self.assertEqual([row["line"] for row in result["accepted"]], [3, 6])
+        self.assertEqual([row["line"] for row in result["rejected"]], [2, 4, 5])
+        self.assertIn("активная заявка", result["rejected"][1]["reason"])
+        for row, priority in zip(result["accepted"], ("MEDIUM", "HIGH")):
+            request_id = row["request_id"]
+            self.assertEqual(self.status(request_id), "NEW")
+            self.assertEqual(self.participants(request_id), [("REPORTER", self.reporter)])
+            self.assertEqual(self.value("SELECT priority FROM repair_requests WHERE request_id = %s", (request_id,)), priority)
+            self.assertEqual(self.value(
+                "SELECT actor_id FROM audit_log WHERE table_name = 'repair_requests' AND record_id = %s",
+                (request_id,),
+            ), self.dispatcher)
+        self.assertEqual(self.value(
+            "SELECT count(*) FROM pg_class WHERE relnamespace = pg_my_temp_schema() AND relname LIKE 'request_import_%%'"
+        ), 0)
+
+    def test_import_missing_category_reporter_and_required_fields(self):
+        result = self.import_rows([
+            {"category": "Не существует"}, {"reporter_email": "missing@test.example"},
+            {"description": "   "}, {"inventory_number": "x" * 61}, {},
+        ])
+        self.assertEqual(len(result["accepted"]), 1)
+        self.assertEqual(len(result["rejected"]), 4)
+        self.assertIn("Категория", result["rejected"][0]["reason"])
+        self.assertIn("Заявитель", result["rejected"][1]["reason"])
+        self.assertIn("Описание", result["rejected"][2]["reason"])
+
+    def test_import_wrong_field_count_does_not_block_next_row(self):
+        result = self.import_rows([{}], malformed_first=True)
+        self.assertEqual(result["accepted"][0]["line"], 3)
+        self.assertEqual(result["rejected"][0]["line"], 2)
+        self.assertIn("получено 2", result["rejected"][0]["reason"])
+
+    def test_import_repeat_does_not_duplicate_active_request(self):
+        first = self.import_rows([{}])
+        second = self.import_rows([{}])
+        self.assertEqual(len(first["accepted"]), 1)
+        self.assertEqual(second["accepted"], [])
+        self.assertIn("активная заявка", second["rejected"][0]["reason"])
+        self.assertEqual(self.value("SELECT count(*) FROM repair_requests WHERE equipment_id = %s", (self.equipment,)), 1)
+
+    def test_import_inactive_equipment_and_reporter(self):
+        self.conn.execute("UPDATE equipment SET is_active = FALSE WHERE equipment_id = %s", (self.equipment,))
+        result = self.import_rows([{}])
+        self.assertIn("эксплуатации", result["rejected"][0]["reason"])
+        self.conn.execute("UPDATE equipment SET is_active = TRUE WHERE equipment_id = %s", (self.equipment,))
+        self.conn.execute("UPDATE employees SET is_active = FALSE WHERE employee_id = %s", (self.reporter,))
+        result = self.import_rows([{}])
+        self.assertIn("отключена", result["rejected"][0]["reason"])
+        self.assertEqual(result["accepted"], [])
+
+    def test_import_rechecks_dispatcher_and_identity(self):
+        self.conn.execute("UPDATE employees SET can_assign = FALSE WHERE employee_id = %s", (self.dispatcher,))
+        with self.assertRaises(request_import.ImportPermissionError):
+            self.import_rows([{}])
+        self.conn.execute("UPDATE employees SET can_assign = TRUE, is_active = FALSE WHERE employee_id = %s", (self.dispatcher,))
+        with self.assertRaises(request_import.ImportPermissionError):
+            self.import_rows([{}])
+        self.conn.execute("UPDATE employees SET is_active = TRUE WHERE employee_id = %s", (self.dispatcher,))
+        rows = request_import.parse_csv((";".join(request_import.CSV_COLUMNS) + "\na;b;c;d;\n").encode())
+        with self.assertRaises(request_import.ImportPermissionError):
+            request_import.import_requests(self.conn, rows, self.dispatcher, "another@test.example")
+
+    def test_creation_on_behalf_requires_dispatcher(self):
+        with self.assertRaises(psycopg.errors.RaiseException), self.conn.transaction():
+            self.value(
+                "SELECT public.create_request_as(%s, %s, %s, %s, 'Неисправность')",
+                (self.reporter, self.dispatcher, self.equipment, self.category),
+            )
+
+    def test_import_row_failure_after_writes_rolls_back_row_and_audit(self):
+        second_inventory = f"TEST-{uuid4().hex}"
+        self.create_equipment(second_inventory)
+        original = request_import._import_row
+
+        def fail_first(cur, row, actor_id):
+            request_id = original(cur, row, actor_id)
+            if row["source_line"] == 2:
+                cur.execute("DO $$ BEGIN RAISE EXCEPTION 'Проверка отката строки'; END $$")
+            return request_id
+
+        with patch.object(request_import, "_import_row", side_effect=fail_first):
+            result = self.import_rows([{}, {"inventory_number": second_inventory}])
+        self.assertEqual(len(result["accepted"]), 1)
+        self.assertEqual(result["rejected"][0]["reason"], "Проверка отката строки")
+        self.assertEqual(self.value("SELECT count(*) FROM repair_requests WHERE equipment_id = %s", (self.equipment,)), 0)
+        self.assertEqual(self.value(
+            "SELECT count(*) FROM audit_log WHERE table_name = 'repair_requests' AND actor_id = %s", (self.dispatcher,)
+        ), 1)
+
+    def test_import_unexpected_error_rolls_back_entire_batch(self):
+        second_inventory = f"TEST-{uuid4().hex}"
+        self.create_equipment(second_inventory)
+        original = request_import._import_row
+
+        def fail_second(cur, row, actor_id):
+            if row["source_line"] == 3:
+                cur.execute("SELECT 1 / 0")
+            return original(cur, row, actor_id)
+
+        with patch.object(request_import, "_import_row", side_effect=fail_second), self.assertRaises(psycopg.errors.DivisionByZero):
+            self.import_rows([{}, {"inventory_number": second_inventory}])
+        self.assertEqual(self.value("SELECT count(*) FROM repair_requests WHERE fault_category_id = %s", (self.category,)), 0)
+        self.assertEqual(self.value(
+            "SELECT count(*) FROM audit_log WHERE table_name = 'repair_requests' AND actor_id = %s", (self.dispatcher,)
+        ), 0)
 
     def test_create_request(self):
         request_id = self.create_request()

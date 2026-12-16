@@ -1,4 +1,5 @@
 GRANT CONNECT ON DATABASE {database} TO {app_role};
+GRANT TEMPORARY ON DATABASE {database} TO {app_role};
 
 REVOKE CREATE ON SCHEMA public FROM PUBLIC;
 REVOKE ALL PRIVILEGES ON SCHEMA public FROM {app_role};
@@ -50,6 +51,7 @@ TO {app_role};
 -- Изменение жизненного цикла заявок только через бизнес-функции
 REVOKE ALL ON FUNCTION
     public.create_request(BIGINT, BIGINT, BIGINT, TEXT, VARCHAR),
+    public.create_request_as(BIGINT, BIGINT, BIGINT, BIGINT, TEXT, VARCHAR),
     public.assign_request(BIGINT, BIGINT, BIGINT),
     public.cancel_request(BIGINT, BIGINT),
     public.add_repair_work(BIGINT, BIGINT, VARCHAR, TEXT, INTEGER),
@@ -59,6 +61,7 @@ FROM PUBLIC;
 
 GRANT EXECUTE ON FUNCTION
     public.create_request(BIGINT, BIGINT, BIGINT, TEXT, VARCHAR),
+    public.create_request_as(BIGINT, BIGINT, BIGINT, BIGINT, TEXT, VARCHAR),
     public.assign_request(BIGINT, BIGINT, BIGINT),
     public.cancel_request(BIGINT, BIGINT),
     public.add_repair_work(BIGINT, BIGINT, VARCHAR, TEXT, INTEGER),

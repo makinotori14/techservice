@@ -31,6 +31,9 @@ def setup_db() -> None:
             (ROOT / "sql" / "core" / "schema.sql").read_text(encoding="utf-8-sig")
         )
         conn.execute(
+            (ROOT / "sql" / "core" / "request_creation.sql").read_text(encoding="utf-8-sig")
+        )
+        conn.execute(
             (ROOT / "sql" / "core" / "functions.sql").read_text(encoding="utf-8-sig")
         )
         conn.execute(
