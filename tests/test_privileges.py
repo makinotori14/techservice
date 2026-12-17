@@ -73,18 +73,21 @@ class PrivilegeTests(unittest.TestCase):
             (self.department, full_name, f"{uuid4().hex}@test.example", self.password_hash, can_assign, can_repair),
         )
 
-    def denied(self, statement, params=()):
-        with self.assertRaises(psycopg.errors.InsufficientPrivilege), self.conn.transaction():
-            self.conn.execute(statement, params)
-
-    def test_direct_write_to_requests_denied(self):
-        equipment = self.value(
+    def create_equipment(self):
+        return self.value(
             """
             INSERT INTO equipment (inventory_number, equipment_type_id, room_id, model_name)
             VALUES (%s, %s, %s, 'Модель прав') RETURNING equipment_id
             """,
             (f"PRIV-{uuid4().hex}", self.equipment_type, self.room),
         )
+
+    def denied(self, statement, params=()):
+        with self.assertRaises(psycopg.errors.InsufficientPrivilege), self.conn.transaction():
+            self.conn.execute(statement, params)
+
+    def test_direct_write_to_requests_denied(self):
+        equipment = self.create_equipment()
         # Заявитель хранится в request_participants, а не в repair_requests:
         # прямая вставка и правка заявок роли закрыты, изменение жизненного
         # цикла выполняется только бизнес-функциями
@@ -109,9 +112,39 @@ class PrivilegeTests(unittest.TestCase):
         )
         self.denied("DELETE FROM repair_works WHERE work_id IS NULL")
         self.denied("DELETE FROM request_status_history WHERE history_id IS NULL")
-        # Журнал аудита дополнен триггерами, но не подделывается руками
+        self.denied(
+            "INSERT INTO audit_log (table_name, record_id, operation) "
+            "SELECT 'employees', 0, 'UPDATE' WHERE FALSE"
+        )
         self.denied("UPDATE audit_log SET actor_id = NULL WHERE audit_id IS NULL")
         self.denied("DELETE FROM audit_log WHERE audit_id IS NULL")
+        self.assertFalse(self.value(
+            "SELECT has_sequence_privilege(current_user, 'public.audit_log_audit_id_seq', 'USAGE')"
+        ))
+        self.assertFalse(self.value(
+            "SELECT has_function_privilege(current_user, 'public.fn_audit_row()', 'EXECUTE')"
+        ))
+
+    def test_app_cannot_delete_employees_or_equipment(self):
+        self.denied("DELETE FROM employees WHERE employee_id IS NULL")
+        self.denied("DELETE FROM equipment WHERE equipment_id IS NULL")
+
+    def test_app_logging_defaults_preserve_email_constraint(self):
+        settings = self.conn.execute(
+            """
+            SELECT current_setting('log_error_verbosity'),
+                   current_setting('log_parameter_max_length'),
+                   current_setting('log_parameter_max_length_on_error')
+            """
+        ).fetchone()
+        self.assertEqual(settings, ("terse", "0", "0"))
+        with self.assertRaises(psycopg.errors.CheckViolation) as expected, self.conn.transaction():
+            self.conn.execute(
+                "INSERT INTO employees (department_id, full_name, email, password_hash) "
+                "VALUES (%s, 'Тест журналирования', %s, %s)",
+                (self.department, f"invalid-{uuid4().hex}", self.password_hash),
+            )
+        self.assertEqual(expected.exception.diag.constraint_name, "ck_employees_email")
 
     def test_schema_and_ddl_denied(self):
         self.denied("CREATE TABLE zz_privilege_probe (id INTEGER)")
@@ -139,9 +172,10 @@ class PrivilegeTests(unittest.TestCase):
         renamed = f"Техник прав {uuid4().hex[:6]}"
         self.conn.execute("SELECT set_config('app.employee_id', %s, TRUE)", (str(self.technician),))
         self.conn.execute("UPDATE employees SET full_name = %s WHERE employee_id = %s", (renamed, self.technician))
-        operation, actor_id, old_name, new_name = self.conn.execute(
+        operation, actor_id, old_name, new_name, changed_at, has_hash = self.conn.execute(
             """
-            SELECT operation, actor_id, old_data->>'full_name', new_data->>'full_name'
+            SELECT operation, actor_id, old_data->>'full_name', new_data->>'full_name',
+                   changed_at, (old_data ? 'password_hash') OR (new_data ? 'password_hash')
             FROM audit_log
             WHERE table_name = 'employees' AND record_id = %s AND operation = 'UPDATE'
             ORDER BY audit_id DESC
@@ -149,8 +183,10 @@ class PrivilegeTests(unittest.TestCase):
             """,
             (self.technician,),
         ).fetchone()
-        self.assertEqual((actor_id, old_name, new_name), (self.technician, original, renamed))
-        # Без GUC актёр не появляется: запись с NULL допустима, подмена - нет
+        self.assertEqual((operation, actor_id, old_name, new_name), ("UPDATE", self.technician, original, renamed))
+        self.assertIsNotNone(changed_at)
+        self.assertFalse(has_hash)
+        # При изменении вне сеанса приложения автор остаётся NULL.
         self.conn.execute("SELECT set_config('app.employee_id', '', TRUE)")
         self.conn.execute("UPDATE employees SET full_name = %s WHERE employee_id = %s", (original, self.technician))
         self.assertIsNone(self.conn.execute(
@@ -161,6 +197,32 @@ class PrivilegeTests(unittest.TestCase):
             """,
             (self.technician,),
         ).fetchone()[0])
+
+    def test_audit_records_request_lifecycle(self):
+        reporter = self.create_employee("Заявитель прав")
+        dispatcher = self.create_employee("Диспетчер прав", can_assign=True)
+        equipment = self.create_equipment()
+        request = self.value("SELECT public.create_request(%s, %s, %s, 'Неисправность')",
+                             (reporter, equipment, self.category))
+        self.value("SELECT public.assign_request(%s, %s, %s)", (request, dispatcher, self.technician))
+        self.value("SELECT public.add_repair_work(%s, %s, 'REPAIR', 'Устранено', 15)",
+                   (request, self.technician))
+        self.value("SELECT public.complete_request(%s, %s, 'SUCCESS', 'Проверено')",
+                   (request, self.technician))
+        changes = self.conn.execute(
+            """
+            SELECT operation, actor_id, old_data->>'status', new_data->>'status'
+            FROM audit_log WHERE table_name = 'repair_requests' AND record_id = %s
+            ORDER BY audit_id
+            """,
+            (request,),
+        ).fetchall()
+        self.assertEqual(changes, [
+            ("INSERT", reporter, None, "NEW"),
+            ("UPDATE", dispatcher, "NEW", "ASSIGNED"),
+            ("UPDATE", self.technician, "ASSIGNED", "IN_PROGRESS"),
+            ("UPDATE", self.technician, "IN_PROGRESS", "CLOSED"),
+        ])
 
 
 class SummaryRefreshTests(unittest.TestCase):

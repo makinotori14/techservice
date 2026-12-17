@@ -19,9 +19,13 @@ GRANT SELECT ON TABLE
     public.repair_works, public.repair_results
 TO {app_role};
 
-GRANT INSERT, UPDATE, DELETE ON TABLE
+GRANT INSERT, UPDATE ON TABLE
     public.departments, public.employees, public.rooms,
     public.equipment_types, public.equipment, public.fault_categories
+TO {app_role};
+
+GRANT DELETE ON TABLE
+    public.departments, public.rooms, public.equipment_types, public.fault_categories
 TO {app_role};
 
 GRANT USAGE ON SEQUENCE
@@ -33,15 +37,10 @@ GRANT USAGE ON SEQUENCE
     public.fault_categories_fault_category_id_seq
 TO {app_role};
 
--- Служебные журналы: читать может приложение, запись в аудит выполняют
--- триггеры, а у роли приложения она нужна только при прямых изменениях
--- справочника сотрудников (аудит срабатывает от имени вызывающего)
+-- Приложение читает журналы, а аудит записывают триггеры.
 GRANT SELECT ON TABLE
     public.audit_log, public.request_status_history
 TO {app_role};
-
-GRANT INSERT ON TABLE public.audit_log TO {app_role};
-GRANT USAGE ON SEQUENCE public.audit_log_audit_id_seq TO {app_role};
 
 -- Аналитические представления и сводка по категориям: только чтение
 GRANT SELECT ON TABLE

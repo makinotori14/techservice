@@ -49,13 +49,14 @@ def setup_db() -> None:
                 sql.Literal(os.environ["APP_DB_PASSWORD"]),
             )
         )
-        privileges = (ROOT / "sql" / "core" / "roles.sql").read_text(encoding="utf-8-sig")
-        conn.execute(
-            sql.SQL(privileges).format(
-                database=sql.Identifier(conn.info.dbname),
-                app_role=sql.Identifier(os.environ["APP_DB_USER"]),
+        for path in ("core/roles.sql", "updates/security.sql"):
+            settings = (ROOT / "sql" / path).read_text(encoding="utf-8-sig")
+            conn.execute(
+                sql.SQL(settings).format(
+                    database=sql.Identifier(conn.info.dbname),
+                    app_role=sql.Identifier(os.environ["APP_DB_USER"]),
+                )
             )
-        )
 
 
 if __name__ == "__main__":
