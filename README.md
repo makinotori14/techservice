@@ -63,6 +63,34 @@ docker compose exec -T postgres sh -c 'psql -v ON_ERROR_STOP=1 -1 -U "$POSTGRES_
 пустая строка и недопустимые значения отклоняются. CSV-импорт преобразует
 пустое поле в отсутствие значения, не подставляя `MEDIUM`.
 
+### Миграция структуры: индексы путей чтения
+
+Для БД, существовавших до этого изменения, добавьте три индекса
+(объекты схемы) под самые частые выборки: очередь активных заявок
+(Q1), работы по заявке (Q5, сводка, проверка при закрытии) и участия
+сотрудника (Q2, «Мои заявки»). Изменяются только объекты схемы —
+состав строк таблиц не меняется, потеря данных исключена; повторный
+запуск безопасен (`CREATE INDEX IF NOT EXISTS`):
+
+```bash
+docker compose exec -T postgres sh -c 'psql -v ON_ERROR_STOP=1 -1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"' < sql/updates/analytics_indexes.sql
+```
+
+Проверка без потери данных: выполните перед и после миграции один и тот же
+подсчёт строк и сравните (или убедитесь, что значения совпали):
+
+```bash
+docker compose exec -T postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -t -c "
+SELECT (SELECT count(*) FROM repair_requests) AS requests,
+       (SELECT count(*) FROM repair_works) AS works,
+       (SELECT count(*) FROM request_participants) AS participants,
+       (SELECT count(*) FROM repair_results) AS results;"'
+```
+
+Для новой БД отдельный запуск не требуется: те же индексы уже входят в
+первоначальную настройку `sql/core/schema.sql`. Планы и время до/после
+этих индексов — в разделе «Замеры производительности».
+
 ## Демо-данные
 
 После первоначальной настройки пустой БД:
@@ -100,6 +128,26 @@ docker compose run --rm --build setup python scripts/big.py --requests 100000
 Снимок `mv_category_summary` обновляется в той же транзакции: ошибка
 обновления откатывает и замену набора. Заявки `ASSIGNED` ещё не содержат
 работ; оба генератора сохраняют даты отмен для месячного отчёта.
+
+## Замеры производительности
+
+Три сравнения EXPLAIN до/после индексов — Q1 (очередь диспетчера),
+Q5 (трудозатраты: узкий месяц и весь период) и выборка участий сотрудника
+(«Мои заявки»), плюс стоимость записи и объём индексов. Запускайте по
+большому набору, индексы при замере удаляются и создаются заново,
+в конце остаются созданными; результаты и условия сохраняются в
+[docs/index_measurements.md](docs/index_measurements.md):
+
+```bash
+docker compose run --rm --build setup python scripts/big.py --requests 100000
+python scripts/measure_indexes.py
+```
+
+Скрипт подключается администратором (`POSTGRES_USER`) к БД, у которой
+опубликован порт в Compose, поэтому запускайте его с машины, где установлен
+`requirements.txt` и доступен `localhost:$POSTGRES_PORT` (или укажите
+подключение через переменные окружения). Скрипт работает и в контейнере,
+но тогда сохраните отчёт с другого пути (`--output /tmp/...`).
 
 ## Вход в приложение
 
@@ -234,6 +282,17 @@ python -m unittest discover -s tests -v
 python -m unittest discover -s tests -p test_regressions.py -k BigMetadataTests -v
 ```
 
+Контрольные расчёты Q3, Q6 и Q8 на заранее рассчитанных результатах —
+`tests/test_reports_control.py`: нужны пустые основные таблицы тестовой БД
+и только `TEST_DATABASE_ADMIN_URL`; проверяются порог Q3 (строгий HAVING),
+нулевые группы, границы периода, совпадение рангов и поведение ROLLUP
+на пустом периоде:
+
+```bash
+export TEST_DATABASE_ADMIN_URL='postgresql://test_admin@127.0.0.1:25432/techservice_test'
+python -m unittest discover -s tests -p test_reports_control.py -v
+```
+
 ### Транзакции и конкурентность
 
 `tests/test_transactions.py` проверяет COMMIT и полный откат назначения и
@@ -254,3 +313,4 @@ python -m unittest discover -s tests -p test_transactions.py -v
 - [Требования курсача](docs/cp_constraints.md)
 - [Чек-лист функционала](docs/check_list.md)
 - [Транзакции и конкурентное назначение](docs/transactions.md)
+- [Замеры индексов](docs/index_measurements.md)
