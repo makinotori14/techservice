@@ -6,9 +6,8 @@
 таблицам. CREATE/DROP INDEX требует права владельца таблиц, поэтому набор
 использует TEST_DATABASE_ADMIN_URL.
 
-Набор выполняет только операции уровня схемы: строки основных таблиц не
-создаются и не фиксируются, поэтому его можно запускать вместе с контрольными
-расчётами отчётов (test_reports_control.py), требующими пустых таблиц.
+Фикстуры откатываются вместе с тестовыми изменениями схемы, поэтому проверки
+можно запускать вместе с расчётами отчётов, которые требуют пустых таблиц.
 """
 
 import os
@@ -49,8 +48,6 @@ class MigrationTests(unittest.TestCase):
         cls.password_hash = bcrypt.hashpw(uuid4().hex.encode("ascii"), bcrypt.gensalt()).decode("ascii")
 
     def setUp(self):
-        # Автокоммит соответствует реальному запуску миграции командой из
-        # README: каждый оператор файла фиксируется сразу
         self.conn = psycopg.connect(self.admin_dsn, autocommit=True, connect_timeout=5)
         self.addCleanup(self.conn.close)
 
@@ -78,26 +75,39 @@ class MigrationTests(unittest.TestCase):
                 self.assertIn(marker, definition, name)
 
     def run_migration(self):
-        # Файл содержит несколько операторов; psycopg выполняет их одной
-        # простой последовательностью, как psql при запуске команды из README
         self.conn.execute(self.migration_sql)
 
-    def test_migration_creates_indexes_and_preserves_data(self):
-        before = self.counts()
-        self.run_migration()
-        self.assert_indexes_present()
-        self.assertEqual(self.counts(), before, "миграция не должна менять состав строк")
-        # Повторный запуск безопасен: индексы не дублируются и не пересоздаются
-        self.run_migration()
-        self.assert_indexes_present()
-        self.assertEqual(self.counts(), before)
-
-    def test_migration_recreates_dropped_indexes(self):
+    def drop_indexes(self):
         for name in EXPECTED_INDEXES:
             self.conn.execute(f"DROP INDEX IF EXISTS public.{name}")
-        self.assertEqual(self.index_definitions(), {}, "индексы должны быть удалены перед проверкой")
-        self.run_migration()
-        self.assert_indexes_present()
+
+    def test_migration_creates_indexes_and_preserves_data(self):
+        with self.conn.transaction(force_rollback=True):
+            self.drop_indexes()
+            self.assertEqual(self.index_definitions(), {})
+            _, _, _, request_id = self.create_request_fixture()
+            before = self.counts()
+            request_sql = "SELECT * FROM repair_requests WHERE request_id = %s"
+            request_before = self.conn.execute(request_sql, (request_id,)).fetchone()
+            self.assertIsNotNone(request_before)
+
+            self.run_migration()
+            self.assert_indexes_present()
+            definitions = self.index_definitions()
+            self.assertEqual(self.counts(), before)
+            self.assertEqual(self.conn.execute(request_sql, (request_id,)).fetchone(), request_before)
+
+            self.run_migration()
+            self.assertEqual(self.index_definitions(), definitions)
+            self.assertEqual(self.counts(), before)
+            self.assertEqual(self.conn.execute(request_sql, (request_id,)).fetchone(), request_before)
+
+    def test_migration_recreates_dropped_indexes(self):
+        with self.conn.transaction():
+            self.drop_indexes()
+            self.assertEqual(self.index_definitions(), {})
+            self.run_migration()
+            self.assert_indexes_present()
         # Роль приложения читает таблицы, но не может удалить объекты схемы
         if self.app_dsn:
             with psycopg.connect(self.app_dsn, connect_timeout=5) as app:
@@ -106,12 +116,8 @@ class MigrationTests(unittest.TestCase):
                 with self.assertRaises(psycopg.errors.InsufficientPrivilege), app.transaction():
                     app.execute("DROP INDEX public.idx_repair_works_request_id")
 
-    def test_constraints_enforced_after_migration(self):
-        # Проверка ограничения уникальности активной заявки после изменения
-        # структуры: транзакция с фикстурами откатывается целиком
-        conn = psycopg.connect(self.admin_dsn, connect_timeout=5)
-        self.addCleanup(conn.close)
-        self.addCleanup(conn.rollback)
+    def create_request_fixture(self):
+        conn = self.conn
         suffix = uuid4().hex
         department = conn.execute(
             "INSERT INTO departments (name) VALUES (%s) RETURNING department_id", (f"Миг {suffix}",)
@@ -143,17 +149,24 @@ class MigrationTests(unittest.TestCase):
             "SELECT public.create_request(%s, %s, %s, 'Первая заявка до проверки дубликата')",
             (reporter, equipment, category),
         ).fetchone()[0]
-        with self.assertRaises(psycopg.errors.UniqueViolation) as expected, conn.transaction():
-            conn.execute(
-                "SELECT public.create_request(%s, %s, %s, 'Вторая заявка на то же оборудование')",
-                (reporter, equipment, category),
+        return reporter, equipment, category, request_id
+
+    def test_constraints_enforced_after_migration(self):
+        conn = self.conn
+        with conn.transaction(force_rollback=True):
+            self.run_migration()
+            reporter, equipment, category, request_id = self.create_request_fixture()
+            with self.assertRaises(psycopg.errors.UniqueViolation) as expected, conn.transaction():
+                conn.execute(
+                    "SELECT public.create_request(%s, %s, %s, 'Вторая заявка на то же оборудование')",
+                    (reporter, equipment, category),
+                )
+            self.assertEqual(expected.exception.diag.constraint_name, "uq_equipment_active_request")
+            self.assertEqual(
+                conn.execute("SELECT count(*) FROM repair_requests WHERE equipment_id = %s", (equipment,)).fetchone()[0],
+                1,
             )
-        self.assertEqual(expected.exception.diag.constraint_name, "uq_equipment_active_request")
-        self.assertEqual(
-            conn.execute("SELECT count(*) FROM repair_requests WHERE equipment_id = %s", (equipment,)).fetchone()[0],
-            1,
-        )
-        self.assertEqual(
-            conn.execute("SELECT count(*) FROM request_participants WHERE request_id = %s", (request_id,)).fetchone()[0],
-            1,
-        )
+            self.assertEqual(
+                conn.execute("SELECT count(*) FROM request_participants WHERE request_id = %s", (request_id,)).fetchone()[0],
+                1,
+            )
