@@ -240,10 +240,28 @@ cookie_key = "длинный-случайный-секрет"
 Код `app/` подключён через volume: сохранение Python-файла вызывает rerun
 без пересборки контейнера.
 
+## Проверка чистого запуска Compose
+
+Скрипт выполняет приёмочный сценарий с чистого листа: удаление контейнеров
+и тома, запуск PostgreSQL, подготовка схемы, миграция структуры (с повторным
+запуском для проверки идемпотентности), демо-данные, проверка счётчиков
+демо-набора, здоровье приложения, затем перезапуск `docker compose restart`
+с повторной проверкой счётчиков и здоровья — данные должны сохраниться в томе:
+
+```bash
+python scripts/verify_compose.py --yes
+```
+
+Каждый шаг печатает PASS/FAIL, код возврата 0 только при полном успехе.
+Без `--yes` скрипт печатает план и не выполняет ничего. Внимание: том с
+данными удаляется, сценарий предназначен для локальной копии проекта.
+
 ## Интеграционные тесты PostgreSQL
 
 Тесты через `unittest` и `psycopg` проверяют жизненный цикл заявки, откат при
 конфликте, ограничения справочников и операции с оборудованием и сотрудниками.
+Права роли приложения, аудит и обновление сводки проверяет `tests/test_privileges.py`,
+миграцию структуры — `tests/test_migration.py`; полный набор — 71 тест.
 
 Установите зависимости из `requirements.txt` и подключитесь к отдельно
 подготовленной БД со схемой, функциями и триггерами. Укажите в `TEST_DATABASE_URL`
@@ -291,6 +309,29 @@ python -m unittest discover -s tests -p test_regressions.py -k BigMetadataTests 
 ```bash
 export TEST_DATABASE_ADMIN_URL='postgresql://test_admin@127.0.0.1:25432/techservice_test'
 python -m unittest discover -s tests -p test_reports_control.py -v
+```
+
+Права роли приложения, аудит и сводка — `tests/test_privileges.py`: нужен
+`TEST_DATABASE_URL` с ограниченной ролью (суперпользователь отвергается явно).
+Проверяются запрет прямых записей в заявки и журналы, запрет DDL, CRUD
+справочников, аудит прямого изменения от актёра из GUC `app.employee_id` и
+обновление `mv_category_summary` только через `refresh_category_summary()`:
+
+```bash
+export TEST_DATABASE_URL='postgresql://test_app@127.0.0.1:25432/techservice_test'
+python -m unittest discover -s tests -p test_privileges.py -v
+```
+
+Миграция структуры — `tests/test_migration.py`: нужен `TEST_DATABASE_ADMIN_URL`.
+Проверяются создание трёх индексов из `sql/updates/analytics_indexes.sql`,
+идемпотентность повторного запуска, восстановление индексов после удаления,
+сохранность данных и доступ приложения, работа ограничения уникальности
+активной заявки после изменения структуры. Строки таблиц набор не создаёт,
+поэтому его можно запускать вместе с контрольными расчётами:
+
+```bash
+export TEST_DATABASE_ADMIN_URL='postgresql://test_admin@127.0.0.1:25432/techservice_test'
+python -m unittest discover -s tests -p test_migration.py -v
 ```
 
 ### Транзакции и конкурентность
