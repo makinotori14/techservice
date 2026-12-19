@@ -1,9 +1,9 @@
 """Замер Q1, Q5 и выборки участий сотрудника до и после индексов.
 
-Скрипт воспроизводит ровно те запросы, которые приложение отправляет в БД:
-Q1 - очередь диспетчера (app/db.py REQUEST_DETAILS + фильтры + SQL-пагинация),
+Скрипт сохраняет SQL исходных замеров до перевода Streamlit на HTTP API:
+Q1 - очередь диспетчера (REQUEST_DETAILS + фильтры + SQL-пагинация),
 Q5 - трудозатраты периода (app/reports_sql.py WORKLOAD_PERIOD, узкий месяц и
-весь период), участия сотрудника - «Мои ремонты» (db.get_employee_requests,
+весь период), участия сотрудника - «Мои ремонты» (EXISTS по участникам,
 страница LIMIT 20). Каждая выборка выполняется пять раз командой
 EXPLAIN (ANALYZE, BUFFERS, TIMING OFF, SUMMARY ON), берётся медиана времени.
 
@@ -35,7 +35,6 @@ from psycopg.rows import dict_row
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-from app.db import REQUEST_DETAILS  # noqa: E402
 from app.reports_sql import WORKLOAD_PERIOD  # noqa: E402
 
 INDEXES = (
@@ -51,6 +50,23 @@ COUNTED_TABLES = ("repair_requests", "repair_works", "request_participants",
 RUNS = 5
 WRITE_ROWS = 8000
 PAGE = 20
+
+# Фиксированный SQL исходного стенда: не зависит от удалённого frontend DB-слоя.
+# Сохраняем JOIN-ы и состав полей, чтобы прежние и новые замеры были сопоставимы.
+REQUEST_DETAILS = """
+    SELECT r.request_id, r.status, r.priority, r.description, r.created_at,
+           e.inventory_number, e.model_name, c.name AS category,
+           rm.building, rm.room_number,
+           technician.full_name AS technician, result.outcome, result.conclusion
+    FROM repair_requests r
+    JOIN equipment e ON e.equipment_id = r.equipment_id
+    JOIN rooms rm ON rm.room_id = e.room_id
+    JOIN fault_categories c ON c.fault_category_id = r.fault_category_id
+    LEFT JOIN request_participants assigned
+        ON assigned.request_id = r.request_id AND assigned.role_in_request = 'TECHNICIAN'
+    LEFT JOIN employees technician ON technician.employee_id = assigned.employee_id
+    LEFT JOIN repair_results result ON result.request_id = r.request_id
+"""
 
 QUEUE_PAGE = """
     SELECT * FROM (
@@ -209,7 +225,9 @@ def build_report(conn, cases, before, after, write_before, write_after, index_si
         "- Стенд — отдельная БД с большим набором, подключение администратора.",
         f"- Объём данных: {volume}",
         f"- Метод: EXPLAIN (ANALYZE, BUFFERS, TIMING OFF, SUMMARY ON), {RUNS} прогонов, медиана Execution Time",
-        "- Запросы совпадают с текстами приложения: app/db.py (REQUEST_DETAILS + SQL-пагинация), app/reports_sql.py (WORKLOAD_PERIOD)",
+        "- Q1 и Q2+ сохраняют SQL исходного стенда до перевода Streamlit на API: "
+        "scripts/measure_indexes.py (REQUEST_DETAILS + SQL-пагинация). "
+        "Q5 использует общий запрос backend: app/reports_sql.py (WORKLOAD_PERIOD).",
         "- Чтение измеряется в одном снимке REPEATABLE READ до любых тестовых вставок. "
         "Количество строк сверяется до и после каждого EXPLAIN. В фазе «до» три индекса временно удаляются.",
         f"- Запись измеряется отдельно после чтения. Берётся медиана {RUNS} вставок по {WRITE_ROWS} работ "
