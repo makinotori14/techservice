@@ -1,7 +1,7 @@
 import streamlit as st
 
-from db import PRIORITY_ORDER, REQUEST_DETAILS, query_db, query_page
-from ui import list_order
+import session
+from ui import api_list, select_sort
 
 
 st.title("Диспетчерская")
@@ -17,22 +17,19 @@ priority = priority_column.selectbox(
     "Приоритет", ("LOW", "MEDIUM", "HIGH"), index=None, placeholder="Все приоритеты"
 )
 inventory = inventory_column.text_input("Инвентарный номер").strip()
-order_by = list_order(
-    {"Дата регистрации": "created_at", "Приоритет": PRIORITY_ORDER, "Номер заявки": "request_id"},
-    "request_id",
+sort_by, direction = select_sort(
+    {"Дата регистрации": "created_at", "Приоритет": "priority", "Номер заявки": "request_id"}
 )
+params = {
+    "status": status,
+    "priority": priority,
+    "inventory": inventory,
+    "sort_by": sort_by,
+    "direction": direction,
+}
 
-queue = query_page(
-    REQUEST_DETAILS + """
-    WHERE r.status IN ('NEW', 'ASSIGNED', 'IN_PROGRESS')
-      AND (%(status)s::text IS NULL OR r.status = %(status)s)
-      AND (%(priority)s::text IS NULL OR r.priority = %(priority)s)
-      AND strpos(lower(e.inventory_number), lower(%(inventory)s)) > 0
-    """,
-    {"status": status, "priority": priority, "inventory": inventory},
-    order_by,
-    "dispatch_list",
-)
+with session.api_client() as api:
+    queue = api_list(api, "/dispatch/queue", params, "dispatch_list")
 
 if queue:
     st.dataframe(
@@ -80,17 +77,17 @@ if request_id not in new_requests:
     st.stop()
 st.text(new_requests[request_id]["description"])
 
-technicians = query_db(
-    """
-    SELECT employee_id, full_name, email FROM employees
-    WHERE is_active AND can_repair ORDER BY full_name, employee_id
-    """
-)
+with session.api_client() as api:
+    technicians = session.call(lambda: api.get_page(
+        "/dispatch/technicians", page=1, page_size=100,
+    ).items)
 if technicians is None:
     st.stop()
 if not technicians:
     st.info("Нет активных сотрудников с правом ремонта.")
     st.stop()
+if technicians and len(technicians) == 100:
+    st.caption("Показаны первые 100 техников. Уточните список в справочнике сотрудников.")
 
 by_id = {row["employee_id"]: f"{row['full_name']} · {row['email']}" for row in technicians}
 with st.form(f"assign_request_{request_id}"):
@@ -101,10 +98,10 @@ if submitted:
     if technician_id not in by_id:
         st.error("Выберите активного техника.")
     else:
-        assigned = query_db(
-            "SELECT public.assign_request(%s, %s, %s) AS request_id",
-            (request_id, st.session_state["employee"]["employee_id"], technician_id),
-        )
+        with session.api_client() as api:
+            assigned = session.call(lambda: api.post(f"/requests/{request_id}/assign", json={
+                "technician_id": technician_id,
+            }))
         if assigned:
             st.session_state["dispatch_notice"] = f"Техник назначен на заявку №{request_id}."
             st.rerun()

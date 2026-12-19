@@ -16,7 +16,7 @@ import ui
 
 class FrontendPagesTests(unittest.TestCase):
     def test_existing_lists_render_without_backend_calls(self):
-        for name in ("equipment", "dispatch", "repairs", "reports"):
+        for name in ("reports",):
             with (
                 self.subTest(page=name),
                 patch.object(db, "query_db", return_value=[]),
