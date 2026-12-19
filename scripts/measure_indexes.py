@@ -13,7 +13,7 @@ sql/updates/analytics_indexes.sql. Затем отдельно замеряет�
 откатываются. Результаты и условия замера сохраняются в docs/index_measurements.md.
 
 Запуск от имени администратора отдельной БД с большим набором
-(scripts/big.py --requests 100000).
+(scripts/gen_data.py --mode benchmark --requests 100000).
 
     python scripts/measure_indexes.py [--output docs/index_measurements.md]
 """
@@ -276,7 +276,7 @@ def main():
         if total < 10000:
             raise SystemExit(
                 f"В repair_requests только {total} строк - замер не показательен. "
-                "Загрузите большой набор: python scripts/big.py --requests 100000"
+                "Загрузите большой набор: python scripts/gen_data.py --mode benchmark --requests 100000"
             )
         cases = build_cases(conn)
         conn.execute(INDEX_MIGRATION.read_text(encoding="utf-8-sig"))
