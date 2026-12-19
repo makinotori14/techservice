@@ -6,7 +6,7 @@ services:
       POSTGRES_USER: ${POSTGRES_USER:?Set POSTGRES_USER in .env}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
     ports:
-      - "127.0.0.1:${POSTGRES_PORT:?Set POSTGRES_PORT in .env}:5432"
+      - "127.0.0.1:5432:5432"
     volumes:
       - postgres_data:/var/lib/postgresql
     healthcheck:
@@ -26,7 +26,7 @@ services:
       APP_DB_USER: ${APP_DB_USER:?Set APP_DB_USER in .env}
       APP_DB_PASSWORD: ${APP_DB_PASSWORD:?Set APP_DB_PASSWORD in .env}
     ports:
-      - "127.0.0.1:${BACKEND_PORT:-8000}:8000"
+      - "127.0.0.1:8000:8000"
     depends_on:
       postgres:
         condition: service_healthy
@@ -47,7 +47,7 @@ services:
       BACKEND_CONNECT_TIMEOUT: ${BACKEND_CONNECT_TIMEOUT:-3}
       BACKEND_READ_TIMEOUT: ${BACKEND_READ_TIMEOUT:-35}
     ports:
-      - "127.0.0.1:${APP_PORT:-8501}:8501"
+      - "127.0.0.1:8501:8501"
     volumes:
       - ./.streamlit/secrets.toml:/workspace/.streamlit/secrets.toml:ro
     depends_on:

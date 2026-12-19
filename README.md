@@ -47,9 +47,8 @@ docker compose up --build
 При обычном запуске Compose сервис `setup` не выполняется. Запускаются PostgreSQL,
 `frontend` (Streamlit) и `backend` (FastAPI):
 
-- Интерфейс: <http://localhost:8501> (порт меняется через `APP_PORT`).
-- API: <http://localhost:8000>, Swagger UI: <http://localhost:8000/docs>
-  (порт меняется через `BACKEND_PORT`, по умолчанию `8000`).
+- Интерфейс: <http://localhost:8501>.
+- API: <http://localhost:8000>, Swagger UI: <http://localhost:8000/docs>.
 - Проверка работы API: <http://localhost:8000/health> — `{"status":"ok"}`;
   доступность БД этот маршрут пока не проверяет.
 
@@ -182,7 +181,7 @@ python scripts/measure_indexes.py
 
 Скрипт подключается администратором (`POSTGRES_USER`) к БД, у которой
 опубликован порт в Compose, поэтому запускайте его с машины, где установлен
-`requirements.txt` и доступен `localhost:$POSTGRES_PORT` (или укажите
+`requirements.txt` и доступен `localhost:5432` (или укажите
 подключение через переменные окружения). Скрипт работает и в контейнере,
 но тогда сохраните отчёт с другого пути (`--output /tmp/...`).
 

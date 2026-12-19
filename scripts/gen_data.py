@@ -50,7 +50,7 @@ CONCLUSIONS = {
 def admin_connection():
     load_dotenv(ROOT / ".env")
     return psycopg.connect(
-        host=os.getenv("POSTGRES_HOST", "localhost"), port=int(os.environ["POSTGRES_PORT"]),
+        host=os.getenv("POSTGRES_HOST", "localhost"), port=int(os.getenv("POSTGRES_PORT", "5432")),
         dbname=os.environ["POSTGRES_DB"], user=os.environ["POSTGRES_USER"],
         password=os.environ["POSTGRES_PASSWORD"], connect_timeout=5,
     )

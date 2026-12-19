@@ -1,7 +1,7 @@
 # FastAPI API
 
 Запуск: `docker compose up --build`. Swagger UI: <http://localhost:8000/docs>,
-OpenAPI: <http://localhost:8000/openapi.json>. Порт меняется через `BACKEND_PORT`.
+OpenAPI: <http://localhost:8000/openapi.json>.
 Корневой маршрут `/` не предусмотрен.
 
 ## Авторизация и права

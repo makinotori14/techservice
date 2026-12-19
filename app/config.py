@@ -46,6 +46,6 @@ def api_settings() -> ApiSettings:
     except ValueError:
         raise ValueError("Таймауты backend должны быть числами.") from None
     return ApiSettings(
-        base_url=os.getenv("BACKEND_URL", f"http://localhost:{os.getenv('BACKEND_PORT', '8000')}"),
+        base_url=os.getenv("BACKEND_URL", "http://localhost:8000"),
         connect_timeout=connect_timeout, read_timeout=read_timeout,
     )
