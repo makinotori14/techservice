@@ -56,7 +56,7 @@ def restore(auth):
     if isinstance(credentials, BearerCredentials):
         _accept(auth, credentials, refresh_employee())
         return
-    st.session_state.pop(CREDENTIALS_KEY, None)  # Не сохраняем старый Basic-пароль.
+    st.session_state.pop(CREDENTIALS_KEY, None)
     st.session_state.pop(EMPLOYEE_KEY, None)
     if st.session_state.get("logout"):
         return

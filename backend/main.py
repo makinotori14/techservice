@@ -9,20 +9,8 @@ from backend.db import Db, database_error
 
 app = FastAPI(
     title="Техсервис API", version="0.1.0",
-    description="API текущего функционала. Bearer-сессия через /auth/login или HTTP Basic. Все списки имеют SQL-пагинацию.",
+    description="API текущего функционала. Bearer-сессия через /auth/login. Все списки имеют SQL-пагинацию.",
 )
-
-
-@app.middleware("http")
-async def protect_browser_writes(request: Request, call_next):
-    # Basic credentials могут кешироваться браузером: чужой сайт не должен
-    # инициировать запись через простую HTML-форму. CORS пока не включён.
-    origin = request.headers.get("origin")
-    if request.method in {"POST", "PUT", "PATCH", "DELETE"} and origin:
-        own_origin = f"{request.url.scheme}://{request.url.netloc}"
-        if origin.rstrip("/") != own_origin:
-            return JSONResponse(status_code=403, content={"detail": "Запросы на запись с другого сайта запрещены."})
-    return await call_next(request)
 
 
 @app.exception_handler(psycopg.Error)

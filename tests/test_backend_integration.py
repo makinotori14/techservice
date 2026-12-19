@@ -68,7 +68,9 @@ class BackendIntegrationTests(unittest.TestCase):
         return employee_id, email
 
     def login(self, email, password=None):
-        self.client.auth = (email, password or self.password)
+        response = self.client.post("/auth/login", json={"email": email, "password": password or self.password})
+        self.assertEqual(response.status_code, 200, response.text)
+        self.client.headers["Authorization"] = "Bearer " + response.json()["access_token"]
 
     def create_request(self):
         response = self.client.post("/requests", json={
@@ -142,17 +144,19 @@ class BackendIntegrationTests(unittest.TestCase):
         self.assertNotIn("password", response.text)
         employee_id = response.json()["employee_id"]
         self.assertEqual(self.client.put(f"/employees/{employee_id}/password", json={"password": "new-password"}).status_code, 204)
-        self.login(email, "old-password")
-        self.assertEqual(self.client.get("/auth/me").status_code, 401)
+        response = self.client.post("/auth/login", json={"email": email, "password": "old-password"})
+        self.assertEqual(response.status_code, 401, response.text)
         self.login(email, "new-password")
         self.assertEqual(self.client.get("/auth/me").status_code, 200)
+        employee_authorization = self.client.headers["Authorization"]
         self.login(self.dispatcher_email)
         response = self.client.put(f"/employees/{employee_id}", json={
             "department_id": self.department, "full_name": "API new", "is_active": False,
         })
         self.assertEqual(response.status_code, 200, response.text)
-        self.login(email, "new-password")
-        self.assertEqual(self.client.get("/auth/me").status_code, 401)
+        response = self.client.post("/auth/login", json={"email": email, "password": "new-password"})
+        self.assertEqual(response.status_code, 401, response.text)
+        self.assertEqual(self.client.get("/auth/me", headers={"Authorization": employee_authorization}).status_code, 401)
 
     def test_csv_import_preview_and_partial_acceptance(self):
         self.login(self.dispatcher_email)
@@ -190,27 +194,27 @@ class BackendIntegrationTests(unittest.TestCase):
         self.assertEqual(self.client.get("/repairs").status_code, 200)
 
     def session_token(self):
-        response = self.client.post("/auth/login", auth=None, json={"email": self.reporter_email, "password": self.password})
+        response = self.client.post("/auth/login", json={"email": self.reporter_email, "password": self.password})
         self.assertEqual(response.status_code, 200, response.text)
         return response.json()["access_token"]
 
     def test_bearer_session_logout_expiry_and_password_reset(self):
         token = self.session_token()
         headers = {"Authorization": "Bearer " + token}
-        self.assertEqual(self.client.get("/auth/me", auth=None, headers=headers).status_code, 200)
-        self.assertEqual(self.client.post("/auth/logout", auth=None, headers=headers).status_code, 204)
-        self.assertEqual(self.client.get("/auth/me", auth=None, headers=headers).status_code, 401)
+        self.assertEqual(self.client.get("/auth/me", headers=headers).status_code, 200)
+        self.assertEqual(self.client.post("/auth/logout", headers=headers).status_code, 204)
+        self.assertEqual(self.client.get("/auth/me", headers=headers).status_code, 401)
         expired = "b" * 64
         self.conn.execute(
             """INSERT INTO auth_sessions (token_hash, employee_id, created_at, expires_at)
                VALUES (%s, %s, CURRENT_TIMESTAMP - interval '2 days', CURRENT_TIMESTAMP - interval '1 day')""",
             (hashlib.sha256(expired.encode()).hexdigest(), self.reporter),
         )
-        self.assertEqual(self.client.get("/auth/me", auth=None, headers={"Authorization": "Bearer " + expired}).status_code, 401)
+        self.assertEqual(self.client.get("/auth/me", headers={"Authorization": "Bearer " + expired}).status_code, 401)
         token = self.session_token()
         self.login(self.dispatcher_email)
         self.assertEqual(self.client.put(f"/employees/{self.reporter}/password", json={"password": "changed-password"}).status_code, 204)
-        self.assertEqual(self.client.get("/auth/me", auth=None, headers={"Authorization": "Bearer " + token}).status_code, 401)
+        self.assertEqual(self.client.get("/auth/me", headers={"Authorization": "Bearer " + token}).status_code, 401)
 
     def test_disabling_employee_revokes_tokens_even_after_reactivation(self):
         token = self.session_token()
@@ -220,7 +224,7 @@ class BackendIntegrationTests(unittest.TestCase):
                 "department_id": self.department, "full_name": "reporter", "is_active": active,
             })
             self.assertEqual(response.status_code, 200, response.text)
-            self.assertEqual(self.client.get("/auth/me", auth=None, headers={"Authorization": "Bearer " + token}).status_code, 401)
+            self.assertEqual(self.client.get("/auth/me", headers={"Authorization": "Bearer " + token}).status_code, 401)
 
     def test_search_and_pagination_reach_late_reference_and_people_records(self):
         prefix = "PAGE-" + self.suffix

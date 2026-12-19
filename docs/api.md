@@ -6,7 +6,7 @@ OpenAPI: <http://localhost:8000/openapi.json>. Порт меняется чер�
 
 ## Авторизация и права
 
-Основной вход — `POST /auth/login` с JSON `{"email":"…","password":"…"}`.
+Вход — `POST /auth/login` с JSON `{"email":"…","password":"…"}`.
 Ответ: `access_token`, `token_type="bearer"`, `expires_at`, `employee`.
 В Swagger нажмите **Authorize** и вставьте `access_token` в поле HTTPBearer.
 Пароль проверяется через bcrypt только при входе; после этого используйте
@@ -17,18 +17,25 @@ OpenAPI: <http://localhost:8000/openapi.json>. Порт меняется чер�
 `POST /auth/logout` с Bearer-токеном отзывает текущую сессию (ответ `204`).
 Сброс пароля и отключение сотрудника отзывают все его сессии через триггер БД.
 Повторное включение сотрудника не восстанавливает отозванные токены.
-HTTP Basic оставлен для совместимости и ручных запросов: в Swagger можно
-вместо токена указать почту и пароль сотрудника (не роль PostgreSQL).
-Поддерживаются пароли в UTF-8 длиной до 72 байт.
+Защищённые маршруты принимают только Bearer-токены. Пароль передаётся только
+в `/auth/login`; поддерживаются пароли в UTF-8 длиной до 72 байт.
 
 ```bash
-curl -u employee16@demo.example http://localhost:8000/auth/me
+curl -H 'Content-Type: application/json' \
+  -d '{"email":"employee16@demo.example","password":"demo123"}' \
+  http://localhost:8000/auth/login
 ```
 
-`curl` запросит пароль интерактивно. Демо-учётные данные из README предназначены
-только для локальной разработки. **Вне localhost используйте HTTPS**, поскольку
-credentials и токены дают доступ предъявителю. CORS не включён, браузерные
-запросы на запись с чужим `Origin` отклоняются. Streamlit работает только через API,
+Сохраните полученный `access_token` в переменную `TOKEN`, затем:
+
+```bash
+curl -H "Authorization: Bearer $TOKEN" http://localhost:8000/auth/me
+```
+
+Демо-учётные данные из README предназначены только для локальной разработки.
+**Вне localhost используйте HTTPS**, поскольку пароль и токены дают доступ
+предъявителю. CORS не включён. API не использует cookie для авторизации:
+требуется явный заголовок Bearer. Streamlit работает только через API,
 а для восстановления входа использует подписанную cookie Streamlit Authenticator.
 Для существующей БД сначала выполните `scripts/update_auth.py`, как описано в README.
 

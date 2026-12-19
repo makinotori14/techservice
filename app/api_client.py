@@ -4,7 +4,6 @@
 старые cookie Streamlit не преобразуются в API-credentials автоматически.
 """
 
-import base64
 import re
 from dataclasses import dataclass, field
 from datetime import date, datetime
@@ -27,29 +26,6 @@ class ApiError(Exception):
         self.status_code = status_code
         # После сбоя записи сервер мог успеть сделать commit. Не повторять автоматически.
         self.outcome_unknown = outcome_unknown
-
-
-@dataclass(frozen=True)
-class BasicCredentials:
-    email: str
-    password: str = field(repr=False)
-
-    def __post_init__(self):
-        if not self.email.strip() or ":" in self.email:
-            raise ValueError("Для HTTP Basic нужна почта без двоеточия.")
-        if not 1 <= len(self.password.encode("utf-8")) <= 72:
-            raise ValueError("Пароль должен содержать от 1 до 72 байт в UTF-8.")
-
-
-class _UTF8BasicAuth(AuthBase):
-    def __init__(self, credentials):
-        # Обычный requests.HTTPBasicAuth использует Latin-1, а API принимает UTF-8.
-        value = f"{credentials.email.strip().lower()}:{credentials.password}".encode("utf-8")
-        self._header = "Basic " + base64.b64encode(value).decode("ascii")
-
-    def __call__(self, request):
-        request.headers["Authorization"] = self._header
-        return request
 
 
 @dataclass(frozen=True)
@@ -140,16 +116,14 @@ def _error_message(response):
 
 
 class ApiClient:
-    def __init__(self, settings: ApiSettings | None = None, credentials: BasicCredentials | BearerCredentials | None = None):
+    def __init__(self, settings: ApiSettings | None = None, credentials: BearerCredentials | None = None):
         self.settings = settings if settings is not None else api_settings()
         self._session = requests.Session()
         # Не используем случайные credentials из ~/.netrc или HTTP_PROXY окружения.
         self._session.trust_env = False
         self._session.headers["Accept"] = "application/json"
-        if isinstance(credentials, BearerCredentials):
+        if credentials is not None:
             self._session.auth = _BearerAuth(credentials)
-        elif credentials is not None:
-            self._session.auth = _UTF8BasicAuth(credentials)
 
     def close(self):
         self._session.close()
