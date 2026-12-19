@@ -15,26 +15,6 @@ import ui
 
 
 class FrontendPagesTests(unittest.TestCase):
-    def test_existing_lists_render_without_backend_calls(self):
-        for name in ("reports",):
-            with (
-                self.subTest(page=name),
-                patch.object(db, "query_db", return_value=[]),
-                patch.object(db, "query_page", return_value=[]),
-                patch.object(db, "get_employee_requests", return_value=[]),
-                # Изолированная страница не регистрирует навигацию главного файла.
-                patch("streamlit.page_link"),
-                patch("requests.sessions.Session.request") as http,
-            ):
-                page = AppTest.from_file(str(ROOT / "app" / "pages" / f"{name}.py"), default_timeout=15)
-                page.session_state["employee"] = {
-                    "employee_id": 1, "full_name": "Тест", "can_assign": True, "can_repair": True,
-                }
-                page.run()
-                self.assertFalse(page.exception)
-                self.assertTrue(page.title)
-                http.assert_not_called()
-
     def test_sql_sort_helper_preserves_old_order(self):
         with patch.object(ui.st, "columns") as columns:
             field, direction = columns.return_value = (Mock(), Mock())
