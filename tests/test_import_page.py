@@ -1,97 +1,174 @@
+"""Страница импорта заявок работает через HTTP API: шаблон, предпросмотр, загрузка."""
+
 import io
 import sys
 import unittest
+from contextlib import contextmanager
 from pathlib import Path
-from unittest.mock import Mock, patch
+from unittest.mock import patch
 
 import streamlit as st
 from streamlit.testing.v1 import AppTest
 
 ROOT = Path(__file__).resolve().parent.parent
 PAGE = ROOT / "app" / "pages" / "import_requests.py"
-# Те же пути импорта, что при запуске Streamlit app/main.py.
 sys.path.insert(0, str(ROOT / "app"))
-import db
-import request_import
 
-from api_client import BasicCredentials
-import session
+import session  # noqa: E402
+from api_client import ApiError, BasicCredentials  # noqa: E402
 
 
+TEMPLATE = (ROOT / "data" / "requests_example.csv").read_bytes()
 EMPLOYEE = {"employee_id": 1, "department_id": 1, "full_name": "Тестовый сотрудник",
             "email": "test@example.com", "can_assign": True, "can_repair": False,
             "is_active": True}
+PREVIEW = {
+    "total": 2,
+    "rows": [
+        {"line": 2, "data": {"inventory_number": "DEMO-00004", "category": "Питание",
+                             "reporter_email": "employee6@demo.example",
+                             "description": "Не включается", "priority": "HIGH"}, "error": None},
+        {"line": 3, "data": {"inventory_number": "DEMO-00005", "category": "Экран",
+                             "reporter_email": "employee7@demo.example",
+                             "description": "Трещина", "priority": None}, "error": None},
+    ],
+}
+RESULT = {
+    "accepted": [{"line": 2, "inventory_number": "DEMO-00004", "request_id": 123}],
+    "rejected": [{"line": 3, "inventory_number": "DEMO-00005",
+                  "reason": "Оборудование не найдено."}],
+}
 
 
+class FakeApi:
+    def __init__(self, **handlers):
+        self.handlers = handlers
+        self.calls = []
+
+    def _handle(self, path, kwargs):
+        self.calls.append((path, kwargs))
+        handler = self.handlers.get(path)
+        if handler is None:
+            raise AssertionError(f"Неожиданный запрос {path}")
+        return handler(**kwargs) if callable(handler) else handler
+
+    def get(self, path, params=None):
+        return self._handle(path, {"params": params})
+
+    def get_page(self, path, *, params=None, page=1, page_size=20):
+        return self._handle(path, dict(params or {}, page=page, page_size=page_size))
+
+    def post(self, path, json=None):
+        return self._handle(path, {"json": json})
+
+    def put(self, path, json=None):
+        return self._handle(path, {"json": json})
+
+    def delete(self, path):
+        return self._handle(path, {})
+
+    def upload(self, path, content, *, filename="requests.csv"):
+        return self._handle(path, {"content": content, "filename": filename})
+
+    def download(self, path):
+        return self._handle(path, {})
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+    def close(self):
+        pass
+
+
+class FakeApiError:
+    def __init__(self, error):
+        self.error = error
+
+    def __call__(self, **kwargs):
+        raise self.error
+
+
+@contextmanager
+def running_page(api, employee=None, content=None):
+    """Страница выполняется с подставным клиентом, включая клики по кнопкам."""
+    def client():
+        return api
+
+    with patch("session.get_client", side_effect=client), patch("requests.sessions.Session.request") as http:
+        page = AppTest.from_file(str(PAGE), default_timeout=20)
+        if employee is not None:
+            page.session_state["employee"] = employee
+        page.run()
+        if content is not None:
+            page.file_uploader[0].set_value([("requests_example.csv", content, "text/csv")])
+            page.run()
+        yield page, api, http
 
 
 class ImportPageTests(unittest.TestCase):
     def setUp(self):
-        settings = patch.object(db, "db_settings", return_value={})
-        settings.start()
-        self.addCleanup(settings.stop)
-
-    def page(self, employee=None):
-        page = AppTest.from_file(str(PAGE), default_timeout=15)
-        if employee is not None:
-            page.session_state["employee"] = {"employee_id": 1, **employee}
-            page.session_state["username"] = "test@example.com"
-            page.session_state["authentication_status"] = True
-        return page
+        patcher = patch("requests.sessions.Session.request")
+        self.http = patcher.start()
+        self.addCleanup(patcher.stop)
 
     def test_requires_logged_in_employee(self):
-        page = self.page().run()
-        self.assertFalse(page.exception)
-        self.assertEqual(len(page.error), 1)
-        self.assertFalse(page.get("download_button"))
-        self.assertFalse(page.get("file_uploader"))
+        with running_page(FakeApi()) as (page, api, http):
+            self.assertFalse(page.exception)
+            self.assertEqual(len(page.error), 1)
+            self.assertFalse(page.get("download_button"))
+            self.assertFalse(page.get("file_uploader"))
+            self.assertFalse(api.calls)
+            http.assert_not_called()
 
     def test_requires_dispatcher(self):
-        page = self.page({"can_assign": False}).run()
-        self.assertFalse(page.exception)
-        self.assertEqual(len(page.error), 1)
-        self.assertFalse(page.get("download_button"))
-        self.assertFalse(page.get("file_uploader"))
+        with running_page(FakeApi(), employee=dict(EMPLOYEE, can_assign=False)) as (page, api, http):
+            self.assertFalse(page.exception)
+            self.assertEqual(len(page.error), 1)
+            self.assertFalse(page.get("download_button"))
+            self.assertFalse(api.calls)
+            http.assert_not_called()
 
-    def test_dispatcher_can_download_example_and_select_csv(self):
+    def test_template_downloaded_from_api(self):
+        api = FakeApi(**{"/imports/requests/template": TEMPLATE})
         with patch("streamlit.download_button", wraps=st.download_button) as download:
-            page = self.page({"can_assign": True}).run()
-        self.assertFalse(page.exception)
-        self.assertFalse(page.error)
+            with running_page(api, employee=EMPLOYEE) as (page, _, http):
+                self.assertFalse(page.exception)
+                self.assertFalse(page.error)
         self.assertEqual(page.title[0].value, "Импорт заявок")
-        self.assertEqual(download.call_args.args[0], "Скачать шаблон")
-        self.assertEqual(download.call_args.kwargs["data"], (ROOT / "data" / "requests_example.csv").read_bytes())
+        self.assertEqual(download.call_args.kwargs["data"], TEMPLATE)
         self.assertEqual(download.call_args.kwargs["file_name"], "requests_example.csv")
-        self.assertEqual(len(page.get("file_uploader")), 1)
+        self.assertTrue(any(path == "/imports/requests/template" for path, _ in api.calls))
         self.assertFalse(page.info)
+        http.assert_not_called()
 
-    def test_upload_only_previews_without_writing(self):
-        content = (ROOT / "data" / "requests_example.csv").read_bytes()
-        with (
-            patch("streamlit.file_uploader", return_value=io.BytesIO(content)) as upload,
-            patch.object(request_import, "import_requests") as backend,
-            patch("psycopg.connect") as connect,
-        ):
-            page = self.page({"can_assign": True}).run()
-        self.assertFalse(page.exception)
-        self.assertFalse(page.error)
-        self.assertEqual(upload.call_args.kwargs["type"], ["csv"])
-        self.assertEqual(len(page.dataframe), 1)
-        self.assertEqual(page.button[0].label, "Импортировать")
-        backend.assert_not_called()
-        connect.assert_not_called()
+    def test_file_selection_previews_without_import(self):
+        api = FakeApi(**{
+            "/imports/requests/template": TEMPLATE,
+            "/imports/requests/preview": PREVIEW,
+        })
+        with running_page(api, employee=EMPLOYEE, content=TEMPLATE) as (page, api, http):
+            self.assertFalse(page.exception)
+            self.assertFalse(page.error)
+            self.assertTrue(
+                any("Строк данных: 2" in caption.value for caption in page.caption),
+                page.caption,
+            )
+            self.assertEqual(len(page.dataframe), 1)
+            self.assertEqual(page.button[0].label, "Импортировать")
+            self.assertFalse(page.button[0].disabled)
+            self.assertFalse(any(path == "/imports/requests" for path, _ in api.calls))
+            http.assert_not_called()
 
-    def test_partial_import_has_collapsed_red_row_logs_and_does_not_repeat(self):
-        result = {
-            "accepted": [{"line": 2, "inventory_number": "DEMO-00004", "request_id": 123}],
-            "rejected": [{"line": 3, "inventory_number": "DEMO-00005", "reason": "Оборудование не найдено."}],
-        }
-        with (
-            patch("streamlit.file_uploader", return_value=io.BytesIO((ROOT / "data" / "requests_example.csv").read_bytes())),
-            patch.object(request_import, "import_requests", return_value=result) as backend,
-            patch("psycopg.connect"),
-        ):
-            page = self.page({"can_assign": True}).run()
+    def test_import_click_stores_result_and_does_not_repeat(self):
+        api = FakeApi(**{
+            "/imports/requests/template": TEMPLATE,
+            "/imports/requests/preview": PREVIEW,
+            "/imports/requests": RESULT,
+        })
+        with running_page(api, employee=EMPLOYEE, content=TEMPLATE) as (page, api, http):
             page.button[0].click().run()
             self.assertFalse(page.exception)
             self.assertTrue(page.button[0].disabled)
@@ -99,32 +176,41 @@ class ImportPageTests(unittest.TestCase):
             self.assertEqual(page.expander[0].label, "Ошибки импорта (1)")
             self.assertFalse(page.expander[0].proto.expanded)
             self.assertEqual(page.expander[0].error[0].value, "Строка 3: Оборудование не найдено.")
+            self.assertEqual(len([path for path, _ in api.calls if path == "/imports/requests"]), 1)
             page.run()
             self.assertTrue(page.button[0].disabled)
             self.assertEqual(len(page.success), 1)
-            backend.assert_called_once()
-            self.assertEqual(backend.call_args.args[2:], (1, "test@example.com"))
+            self.assertEqual(len([path for path, _ in api.calls if path == "/imports/requests"]), 1)
+            http.assert_not_called()
 
-    def test_invalid_csv_errors_are_hidden_in_expander(self):
-        with patch("streamlit.file_uploader", return_value=io.BytesIO(b"invalid")):
-            page = self.page({"can_assign": True}).run()
-        self.assertFalse(page.exception)
-        self.assertFalse(page.button)
-        self.assertFalse(page.expander[0].proto.expanded)
-        self.assertIn("Неверные заголовки", page.expander[0].error[0].value)
+    def test_backend_rejection_is_shown_in_expander(self):
+        api = FakeApi(**{
+            "/imports/requests/template": TEMPLATE,
+            "/imports/requests/preview": FakeApiError(
+                ApiError("Неверные заголовки файла.", status_code=422)
+            ),
+        })
+        with running_page(api, employee=EMPLOYEE, content=TEMPLATE) as (page, api, http):
+            self.assertFalse(page.exception)
+            self.assertFalse(page.button)
+            self.assertFalse(page.expander[0].proto.expanded)
+            self.assertIn("Неверные заголовки", page.expander[0].error[0].value)
+            http.assert_not_called()
 
-    def test_denied_import_is_logged_without_success(self):
-        with (
-            patch("streamlit.file_uploader", return_value=io.BytesIO((ROOT / "data" / "requests_example.csv").read_bytes())),
-            patch.object(request_import, "import_requests", side_effect=request_import.ImportPermissionError("Права отозваны.")),
-            patch("psycopg.connect"),
-        ):
-            page = self.page({"can_assign": True}).run()
+    def test_unknown_write_outcome_warns_before_retry(self):
+        api = FakeApi(**{
+            "/imports/requests/template": TEMPLATE,
+            "/imports/requests/preview": PREVIEW,
+            "/imports/requests": FakeApiError(
+                ApiError("Не удалось дождаться ответа backend.", outcome_unknown=True)
+            ),
+        })
+        with running_page(api, employee=EMPLOYEE, content=TEMPLATE) as (page, api, http):
             page.button[0].click().run()
-        self.assertFalse(page.exception)
-        self.assertFalse(page.success)
-        self.assertFalse(page.expander[0].proto.expanded)
-        self.assertEqual(page.expander[0].error[0].value, "Права отозваны.")
+            self.assertFalse(page.exception)
+            self.assertFalse(page.success)
+            self.assertIn("проверьте список заявок", page.expander[0].error[0].value)
+            http.assert_not_called()
 
     def test_navigation_only_offers_import_to_dispatcher(self):
         for can_assign in (False, True):
@@ -148,24 +234,5 @@ class ImportPageTests(unittest.TestCase):
                 http.assert_not_called()
 
 
-class FakeApi:
-    def __init__(self, **handlers):
-        self.handlers = handlers
-        self.calls = []
-
-    def get(self, path, params=None):
-        self.calls.append((path, params))
-        return self.handlers[path]
-
-    def __enter__(self):
-        return self
-
-    def __exit__(self, *exc):
-        return False
-
-    def close(self):
-        pass
-
-
-FakeApi.can_assign = False
-
+if __name__ == "__main__":
+    unittest.main()
