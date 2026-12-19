@@ -16,15 +16,6 @@ def select_sort(columns, ascending=False):
     return columns[label], "asc" if ascending else "desc"
 
 
-def list_order(columns, id_column, ascending=False):
-    """Совместимый SQL ORDER BY для ещё не переведённых на API страниц."""
-    column, direction = select_sort(columns, ascending=ascending)
-    order = direction.upper()
-    if column == id_column:
-        return f"{column} {order}"
-    return f"{column} {order}, {id_column} {order}"
-
-
 def works_rows(items):
     """Строки работ для таблицы с прежними русскими заголовками колонок."""
     return [
@@ -81,4 +72,3 @@ def api_list(client, path, params, key):
     summary.caption(f"Страница {page} из {result.total_pages} · Всего записей — {result.total}")
     forward.button("Вперёд", key=f"{key}_next", on_click=move_page, args=(1,), disabled=page == result.total_pages)
     return result.items
-
