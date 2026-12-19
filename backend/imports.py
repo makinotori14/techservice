@@ -1,5 +1,7 @@
 from pathlib import Path
-from fastapi import APIRouter, HTTPException, UploadFile
+from typing import Annotated
+
+from fastapi import APIRouter, HTTPException, Query, UploadFile
 from fastapi.responses import FileResponse
 
 from app.request_import import (
@@ -7,7 +9,7 @@ from app.request_import import (
 )
 from backend.auth import Dispatcher
 from backend.db import Db
-from backend.schemas import ImportPreview, ImportResult
+from backend.schemas import ImportPreview, ImportResult, Pagination
 
 
 router = APIRouter(prefix="/imports/requests", tags=["Импорт заявок"])
@@ -28,9 +30,13 @@ def download_template(employee: Dispatcher):
 
 
 @router.post("/preview", response_model=ImportPreview)
-def preview_import(file: UploadFile, employee: Dispatcher):
+def preview_import(file: UploadFile, employee: Dispatcher, pagination: Annotated[Pagination, Query()]):
     rows = read_csv(file)
-    return {"total": len(rows), "rows": [{"line": row.line, "data": row.data, "error": row.error} for row in rows[:20]]}
+    start = (pagination.page - 1) * pagination.page_size
+    return {"total": len(rows), "rows": [
+        {"line": row.line, "data": row.data, "error": row.error}
+        for row in rows[start:start + pagination.page_size]
+    ]}
 
 
 @router.post("", response_model=ImportResult)

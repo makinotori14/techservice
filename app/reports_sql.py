@@ -108,11 +108,11 @@ TECHNICIAN_RATING = """
           AND r.created_at < %(date_to)s::date + 1
         GROUP BY e.employee_id, e.full_name
     )
-    SELECT full_name, assigned_cnt, closed_cnt, active_cnt, work_minutes, avg_close_hours,
+    SELECT employee_id, full_name, assigned_cnt, closed_cnt, active_cnt, work_minutes, avg_close_hours,
            RANK() OVER (ORDER BY closed_cnt DESC) AS rank_closed,
            DENSE_RANK() OVER (ORDER BY assigned_cnt DESC) AS rank_assigned
     FROM tech_load
-    ORDER BY closed_cnt DESC, work_minutes DESC, full_name
+    ORDER BY closed_cnt DESC, work_minutes DESC, full_name, employee_id
 """
 
 # Q7: поток заявок и очередь на конец каждого месячного интервала.

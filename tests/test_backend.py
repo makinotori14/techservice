@@ -317,6 +317,29 @@ class BackendTests(unittest.TestCase):
             importer.assert_not_called()
         self.assertEqual(self.queries, [])
 
+    def test_preview_can_read_rows_after_100_and_rejects_bad_pagination(self):
+        self.dispatcher()
+        content = self.csv().splitlines(keepends=True)[0] + self.csv().splitlines(keepends=True)[1] * 151
+        response = self.client.post(
+            "/imports/requests/preview?page=6&page_size=20", files={"file": ("requests.csv", content)},
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()["total"], 151)
+        self.assertEqual(response.json()["rows"][0]["line"], 102)
+        self.assertEqual(len(response.json()["rows"]), 20)
+        self.assertEqual(self.client.post("/imports/requests/preview?page_size=101", files={"file": ("requests.csv", content)}).status_code, 422)
+        self.assertEqual(self.queries, [])
+
+    def test_reference_details_and_search_queries_are_parameterized(self):
+        self.results.append({"id": 151, "name": "Отдел"})
+        self.assertEqual(self.client.get("/references/departments/151").json(), {"id": 151, "name": "Отдел"})
+        self.assertEqual(self.queries[-1][1], (151,))
+        self.results.extend([{"total": 0}, []])
+        response = self.client.get("/references/departments?search=O%27Brien&page=2")
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(self.queries[-1][1]["search"], "O'Brien")
+        self.assertNotIn("O'Brien", self.queries[-1][0])
+
     def test_import_result_and_actor(self):
         self.dispatcher()
         result = {"accepted": [{"line": 2, "inventory_number": "TEST-1", "request_id": 5}], "rejected": []}

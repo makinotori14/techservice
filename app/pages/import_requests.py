@@ -3,14 +3,26 @@ import hashlib
 import streamlit as st
 
 import session
+from api_client import ApiPage
 from request_import import MAX_FILE_BYTES
+from ui import local_list, paginated_rows
 
 
 def show_errors(errors):
     if errors:
         with st.expander(f"Ошибки импорта ({len(errors)})", expanded=False):
-            for error in errors:
-                st.error(error)
+            rows = local_list(
+                [{"message": error} for error in errors], "import_errors",
+                scope=st.session_state.get("request_import_file"),
+            )
+            for row in rows:
+                st.error(row["message"])
+
+
+def clear_import():
+    for key in list(st.session_state):
+        if key.startswith(("request_import_", "import_preview_", "import_accepted_", "import_errors_")) and key != "request_import_submit":
+            st.session_state.pop(key, None)
 
 
 if not st.session_state.get("employee", {}).get("can_assign"):
@@ -35,8 +47,7 @@ st.download_button(
 
 uploaded_file = st.file_uploader("Загрузите CSV-файл", type=["csv"], max_upload_size=MAX_FILE_BYTES // (1024 * 1024))
 if uploaded_file is None:
-    for key in ("request_import_file", "request_import_result", "request_import_failure", "request_import_preview"):
-        st.session_state.pop(key, None)
+    clear_import()
     st.caption("Выбор файла сам по себе ничего не записывает в БД. Файл не сохраняется на диск.")
     st.stop()
 
@@ -44,9 +55,8 @@ content = uploaded_file.getvalue()
 employee = st.session_state["employee"]
 file_key = (employee["employee_id"], employee["email"], hashlib.sha256(content).hexdigest())
 if st.session_state.get("request_import_file") != file_key:
+    clear_import()
     st.session_state["request_import_file"] = file_key
-    for key in ("request_import_result", "request_import_failure", "request_import_preview"):
-        st.session_state.pop(key, None)
     # Предпросмотр читает файл на сервере, но ничего не записывает в БД.
     try:
         with session.api_client() as api:
@@ -55,6 +65,7 @@ if st.session_state.get("request_import_file") != file_key:
         st.session_state["request_import_failure"] = str(error)
     else:
         st.session_state["request_import_preview"] = preview
+        st.session_state["request_import_preview_cache"] = {(1, 20): preview}
 
 preview = st.session_state.get("request_import_preview")
 failure = st.session_state.get("request_import_failure")
@@ -64,13 +75,26 @@ if preview is None:
         show_errors([failure])
     st.stop()
 
-st.caption(f"Строк данных: {preview['total']}. Предпросмотр первых 20 строк; запись начнётся только после нажатия кнопки.")
+def preview_page(page, size):
+    cache = st.session_state["request_import_preview_cache"]
+    if (page, size) not in cache:
+        with session.api_client() as api:
+            cache[page, size] = api.upload(
+                "/imports/requests/preview", content, filename=uploaded_file.name,
+                params={"page": page, "page_size": size},
+            )
+    data = cache[page, size]
+    return ApiPage(data["rows"], data["total"], page, size)
+
+
+st.caption(f"Строк данных: {preview['total']}. Предпросмотр по страницам; запись начнётся только после нажатия кнопки.")
+preview_rows = paginated_rows(preview_page, "import_preview", file_key)
 st.dataframe(
-    [{"Строка": row["line"], **row["data"]} for row in preview["rows"][:20]],
+    [{"Строка": row["line"], **row["data"]} for row in preview_rows],
     hide_index=True,
 )
 completed = st.session_state.get("request_import_result") is not None
-if st.button("Импортировать", disabled=completed) and not completed:
+if st.button("Импортировать", key="request_import_submit", disabled=completed) and not completed:
     try:
         with st.spinner("Импортируем заявки…"):
             with session.api_client() as api:
@@ -92,7 +116,7 @@ if result is not None:
     if accepted:
         st.success(message)
         st.dataframe(
-            accepted, hide_index=True,
+            local_list(accepted, "import_accepted", scope=file_key), hide_index=True,
             column_config={"line": "Строка", "inventory_number": "Инвентарный номер", "request_id": "Заявка"},
         )
     else:

@@ -221,8 +221,8 @@ class ApiClient:
         payload = self.get(path, params=dict(params or {}, page=page, page_size=page_size))
         return ApiPage.from_payload(payload)
 
-    def upload(self, path, content: bytes, *, filename="requests.csv"):
-        return self._request("POST", path, files={"file": (filename, content, "text/csv")})
+    def upload(self, path, content: bytes, *, filename="requests.csv", params=None):
+        return self._request("POST", path, params=params, files={"file": (filename, content, "text/csv")})
 
     def download(self, path) -> bytes:
         return self._request("GET", path, binary=True)

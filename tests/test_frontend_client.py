@@ -183,6 +183,8 @@ class ApiClientTests(unittest.TestCase):
         self.session.request.return_value = response(payload={"total": 1, "rows": []})
         self.client.upload("/imports/requests/preview", b"csv-content", filename="example.csv")
         self.assertEqual(self.session.request.call_args.kwargs["files"], {"file": ("example.csv", b"csv-content", "text/csv")})
+        self.client.upload("/imports/requests/preview", b"csv-content", params={"page": 6, "page_size": 20})
+        self.assertEqual(self.session.request.call_args.kwargs["params"], {"page": 6, "page_size": 20})
         self.session.request.return_value = response(content=b"template;columns\n")
         self.assertEqual(self.client.download("/imports/requests/template"), b"template;columns\n")
 

@@ -189,7 +189,8 @@ class FrontendPagesTests(unittest.TestCase):
         self.assertFalse(page.exception)
         self.assertEqual(page.dataframe[0].value["department"].tolist(), ["ИТ"])
         self.assertEqual(page.expander[0].label, "Новый сотрудник")
-        self.assertIn("ИТ", page.selectbox[0].options)
+        department = page.selectbox(key="employee_add_department_selection")
+        self.assertIn("ИТ", department.options)
         http.assert_not_called()
 
     def test_employees_tab_handles_empty_departments(self):

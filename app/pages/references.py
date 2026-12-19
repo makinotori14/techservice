@@ -1,6 +1,7 @@
 import streamlit as st
 
 import session
+from ui import api_choice, api_list
 
 
 def save_change(api, action, message):
@@ -14,12 +15,9 @@ def save_change(api, action, message):
 
 
 def load_named_records(api, path):
-    page = session.call(lambda: api.get_page(path, page=1, page_size=100))
-    if page is None:
-        return None
-    if page.total > len(page.items):
-        st.caption(f"Показаны первые {len(page.items)} записей из {page.total}.")
-    return page.items
+    key = "reference_" + path.rsplit("/", 1)[-1].replace("-", "_")
+    search = st.text_input("Поиск по названию", key=f"{key}_search").strip()
+    return api_list(api, path, {"search": search}, key)
 
 
 def name_form(key, label, action, max_chars, current=""):
@@ -33,14 +31,14 @@ def name_form(key, label, action, max_chars, current=""):
     return None
 
 
-def select_named_record(records, label):
+def select_named_record(records, label, key):
     if not records:
         st.info("Справочник пока пуст.")
         return None, None
 
     st.dataframe(records, column_order=("name",), column_config={"name": "Название"}, hide_index=True)
     names = {row["id"]: row["name"] for row in records}
-    selected = st.selectbox(label, names, index=None, format_func=names.get)
+    selected = st.selectbox(label, names, index=None, format_func=names.get, key=f"{key}_selection")
     return selected, names.get(selected)
 
 
@@ -49,7 +47,7 @@ def show_departments():
         records = load_named_records(api, "/references/departments")
         if records is None:
             return
-        department_id, current = select_named_record(records, "Подразделение для изменения")
+        department_id, current = select_named_record(records, "Подразделение для изменения", "reference_departments")
         if name := name_form("department_add", "Название подразделения", "Добавить подразделение", 120):
             save_change(
                 api, lambda: api.post("/references/departments", json={"name": name}),
@@ -84,9 +82,8 @@ def room_form(key, action, current=None):
 
 def show_rooms():
     with session.api_client() as api:
-        records = session.call(lambda: api.get_page("/references/rooms", page=1, page_size=100).items)
-        if records is None:
-            return
+        search = st.text_input("Здание или кабинет", key="reference_rooms_search").strip()
+        records = api_list(api, "/references/rooms", {"search": search}, "reference_rooms")
         if records:
             st.dataframe(
                 records, column_order=("building", "room_number"),
@@ -105,7 +102,7 @@ def show_rooms():
 
         rooms = {row["room_id"]: row for row in records}
         descriptions = {key: f"{row['building']}, каб. {row['room_number']}" for key, row in rooms.items()}
-        room_id = st.selectbox("Кабинет для изменения", descriptions, index=None, format_func=descriptions.get)
+        room_id = st.selectbox("Кабинет для изменения", descriptions, index=None, format_func=descriptions.get, key="reference_rooms_selection")
         if room_id not in rooms:
             return
         if location := room_form(f"room_edit_{room_id}", "Сохранить кабинет", rooms[room_id]):
@@ -125,7 +122,7 @@ def show_equipment_types():
         records = load_named_records(api, "/references/equipment-types")
         if records is None:
             return
-        type_id, current = select_named_record(records, "Вид для изменения")
+        type_id, current = select_named_record(records, "Вид для изменения", "reference_equipment_types")
         if name := name_form("type_add", "Название вида", "Добавить вид", 100):
             save_change(
                 api, lambda: api.post("/references/equipment-types", json={"name": name}),
@@ -150,7 +147,7 @@ def show_fault_categories():
         records = load_named_records(api, "/references/fault-categories")
         if records is None:
             return
-        category_id, current = select_named_record(records, "Категория для изменения")
+        category_id, current = select_named_record(records, "Категория для изменения", "reference_fault_categories")
         if name := name_form("category_add", "Название категории", "Добавить категорию", 120):
             save_change(
                 api, lambda: api.post("/references/fault-categories", json={"name": name}),
@@ -178,10 +175,14 @@ def valid_password(password):
     return True
 
 
-def employee_form(api, departments, current=None):
+def employee_form(api, current=None):
     key = f"employee_edit_{current['employee_id']}" if current else "employee_add"
     current = current or {}
-    department_id = current.get("department_id")
+    department_id = api_choice(
+        api, "/references/departments", "Подразделение", f"{key}_department",
+        current_id=current.get("department_id"),
+        current={"id": current.get("department_id"), "name": current.get("department")},
+    )
     with st.form(key, clear_on_submit=not current):
         full_name = st.text_input("ФИО", current.get("full_name", ""), max_chars=180).strip()
         if current:
@@ -189,10 +190,6 @@ def employee_form(api, departments, current=None):
             st.caption("Почта используется для входа и после создания сотрудника не изменяется.")
         else:
             email = st.text_input("Почта сотрудника", max_chars=255).strip().lower()
-        department_id = st.selectbox(
-            "Подразделение", departments, format_func=departments.get,
-            index=list(departments).index(department_id) if department_id in departments else None,
-        )
         can_assign = st.checkbox("Право назначения", value=current.get("can_assign", False))
         can_repair = st.checkbox("Право ремонта", value=current.get("can_repair", False))
         is_active = st.checkbox("Сотрудник активен", value=current.get("is_active", True))
@@ -202,7 +199,7 @@ def employee_form(api, departments, current=None):
 
     if not submitted:
         return
-    if not full_name or department_id not in departments:
+    if not full_name or department_id is None:
         st.error("Укажите ФИО и подразделение сотрудника.")
         return
     profile = {
@@ -228,18 +225,20 @@ def employee_form(api, departments, current=None):
 
 def show_employees():
     with session.api_client() as api:
-        page = session.call(lambda: api.get_page("/employees", page=1, page_size=100))
-        if page is None:
+        search = st.text_input("ФИО или почта", key="employees_search").strip()
+        employees = api_list(api, "/employees", {"search": search}, "employees_list")
+        # Это только проверка наличия подразделений, не ограничение вариантов выбора.
+        probe = session.call(lambda: api.get_page("/references/departments", page=1, page_size=1))
+        if probe is None:
             return
-        employees = page.items
-        department_records = load_named_records(api, "/references/departments")
-        if department_records is None:
-            return
-        departments = {row["id"]: row["name"] for row in department_records}
+        departments = {row["id"]: row["name"] for row in probe.items}
+        for department_id in {row["department_id"] for row in employees} - departments.keys():
+            record = session.call(lambda value=department_id: api.get(f"/references/departments/{value}"))
+            if record is None:
+                return
+            departments[department_id] = record["name"]
 
         if employees:
-            if page.total > len(employees):
-                st.caption(f"Показаны первые {len(employees)} сотрудников из {page.total}.")
             rows = [
                 dict(row, department=departments.get(row["department_id"], "—"))
                 for row in employees
@@ -257,16 +256,16 @@ def show_employees():
             st.info("Сначала добавьте подразделение.")
             return
         with st.expander("Новый сотрудник"):
-            employee_form(api, departments)
+            employee_form(api)
 
         if not employees:
             return
-        by_id = {row["employee_id"]: row for row in employees}
+        by_id = {row["employee_id"]: dict(row, department=departments.get(row["department_id"], "—")) for row in employees}
         labels = {key: f"{row['full_name']} · {row['email']}" for key, row in by_id.items()}
-        employee_id = st.selectbox("Сотрудник для изменения", labels, index=None, format_func=labels.get)
+        employee_id = st.selectbox("Сотрудник для изменения", labels, index=None, format_func=labels.get, key="employees_list_selection")
         if employee_id not in by_id:
             return
-        employee_form(api, departments, by_id[employee_id])
+        employee_form(api, by_id[employee_id])
 
         with st.form(f"employee_password_{employee_id}", clear_on_submit=True):
             password = st.text_input("Новый пароль", type="password")

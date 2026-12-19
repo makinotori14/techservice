@@ -8,7 +8,7 @@ from app import reports_sql
 from backend.auth import current_employee
 from backend.db import Db, paginate
 from backend.requests import request_order
-from backend.schemas import Id, Page, Pagination, ParticipantRole, Period, Person, RequestFilters
+from backend.schemas import Id, Page, Pagination, ParticipantRole, Period, Person, RequestFilters, SearchPagination
 
 
 router = APIRouter(prefix="/reports", tags=["Отчёты"], dependencies=[Depends(current_employee)])
@@ -34,10 +34,11 @@ class DurationFilters(Period):
 
 
 @router.get("/employees", response_model=Page[Person])
-def report_employees(db: Db, pagination: Annotated[Pagination, Query()]):
+def report_employees(db: Db, pagination: Annotated[SearchPagination, Query()]):
     return paginate(
-        db, "SELECT employee_id, full_name, email FROM employees WHERE is_active",
-        {}, pagination, "full_name, employee_id",
+        db, """SELECT employee_id, full_name, email FROM employees WHERE is_active
+               AND (strpos(lower(full_name), lower(%(search)s)) > 0 OR strpos(lower(email), lower(%(search)s)) > 0)""",
+        {"search": pagination.search}, pagination, "full_name, employee_id",
     )
 
 
@@ -81,7 +82,7 @@ def workload(db: Db, filters: Annotated[Period, Query()]):
 
 @router.get("/technicians", response_model=Rows)
 def technicians(db: Db, filters: Annotated[Period, Query()]):
-    return paginate(db, reports_sql.TECHNICIAN_RATING, filters.model_dump(), filters, "closed_cnt DESC, work_minutes DESC, full_name")
+    return paginate(db, reports_sql.TECHNICIAN_RATING, filters.model_dump(), filters, "closed_cnt DESC, work_minutes DESC, full_name, employee_id")
 
 
 @router.get("/monthly", response_model=Rows)

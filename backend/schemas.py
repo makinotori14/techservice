@@ -20,6 +20,10 @@ class Pagination(Input):
     page_size: int = Field(default=20, ge=1, le=100)
 
 
+class SearchPagination(Pagination):
+    search: str = Field(default="", max_length=255)
+
+
 class Page(BaseModel, Generic[T]):
     items: list[T]
     total: int

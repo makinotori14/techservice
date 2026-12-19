@@ -49,15 +49,9 @@ st.text(request["description"])
 
 st.subheader("Выполненные работы")
 with session.api_client() as api:
-    works_page = session.call(lambda: api.get_page(
-        f"/requests/{request_id}/works", page=1, page_size=100,
-    ))
-if works_page is None:
-    st.stop()
-if works_page.items:
-    if works_page.total > len(works_page.items):
-        st.caption(f"Показаны первые {len(works_page.items)} работ из {works_page.total}.")
-    st.dataframe(works_rows(works_page.items), hide_index=True)
+    works = api_list(api, f"/requests/{request_id}/works", {}, "repairs_works")
+if works:
+    st.dataframe(works_rows(works), hide_index=True)
 else:
     st.info("Выполненных работ пока нет.")
 

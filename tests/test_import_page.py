@@ -67,8 +67,8 @@ class FakeApi:
     def delete(self, path):
         return self._handle(path, {})
 
-    def upload(self, path, content, *, filename="requests.csv"):
-        return self._handle(path, {"content": content, "filename": filename})
+    def upload(self, path, content, *, filename="requests.csv", params=None):
+        return self._handle(path, {"content": content, "filename": filename, "params": params})
 
     def download(self, path):
         return self._handle(path, {})
@@ -210,6 +210,54 @@ class ImportPageTests(unittest.TestCase):
             self.assertFalse(page.exception)
             self.assertFalse(page.success)
             self.assertIn("проверьте список заявок", page.expander[0].error[0].value)
+            http.assert_not_called()
+
+    def test_preview_results_and_errors_page_without_repeating_import(self):
+        rows = [
+            {"line": i + 1, "data": {"inventory_number": f"TEST-{i:03}"}, "error": None}
+            for i in range(1, 152)
+        ]
+
+        def preview(content, filename, params=None):
+            params = params or {"page": 1, "page_size": 20}
+            start = (params["page"] - 1) * params["page_size"]
+            return {"total": len(rows), "rows": rows[start:start + params["page_size"]]}
+
+        result = {
+            "accepted": [{"line": i + 1, "inventory_number": f"TEST-{i:03}", "request_id": i} for i in range(1, 152)],
+            "rejected": [{"line": i + 152, "inventory_number": "BAD", "reason": f"Ошибка {i}"} for i in range(1, 152)],
+        }
+        api = FakeApi(**{
+            "/imports/requests/template": TEMPLATE,
+            "/imports/requests/preview": preview,
+            "/imports/requests": result,
+        })
+        with running_page(api, employee=EMPLOYEE, content=TEMPLATE) as (page, api, http):
+            page.number_input(key="import_preview_jump").set_value(8).run()
+            self.assertFalse(page.exception)
+            self.assertEqual(page.dataframe[0].value.iloc[0]["Строка"], 142)
+            self.assertFalse(any(path == "/imports/requests" for path, _ in api.calls))
+            preview_calls = len([path for path, _ in api.calls if path == "/imports/requests/preview"])
+            page.number_input(key="import_preview_jump").set_value(1).run()
+            self.assertEqual(len([path for path, _ in api.calls if path == "/imports/requests/preview"]), preview_calls)
+            page.button(key="request_import_submit").click().run()
+            self.assertFalse(page.exception)
+            page.number_input(key="import_accepted_jump").set_value(8).run()
+            self.assertEqual(page.dataframe[1].value.iloc[0]["request_id"], 141)
+            page.number_input(key="import_errors_jump").set_value(8).run()
+            self.assertIn("Ошибка 141", page.expander[0].error[0].value)
+            self.assertTrue(page.button(key="request_import_submit").disabled)
+            self.assertEqual(len([path for path, _ in api.calls if path == "/imports/requests"]), 1)
+            page.run()
+            self.assertEqual(len([path for path, _ in api.calls if path == "/imports/requests"]), 1)
+            self.assertEqual(len([path for path, _ in api.calls if path == "/imports/requests/preview"]), preview_calls)
+            # Новый файл сбрасывает страницы и снимок результата, но не запускает импорт.
+            page.file_uploader[0].set_value([("other.csv", TEMPLATE + b"\n", "text/csv")])
+            page.run()
+            self.assertFalse(page.exception)
+            self.assertEqual(page.session_state["import_preview_page"], 1)
+            self.assertFalse(page.button(key="request_import_submit").disabled)
+            self.assertEqual(len([path for path, _ in api.calls if path == "/imports/requests"]), 1)
             http.assert_not_called()
 
     def test_navigation_only_offers_import_to_dispatcher(self):

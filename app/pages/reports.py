@@ -3,7 +3,7 @@ from datetime import date, datetime
 import streamlit as st
 
 import session
-from ui import api_list, select_sort
+from ui import api_choice, api_list, select_sort
 
 STATUSES = ("NEW", "ASSIGNED", "IN_PROGRESS", "CLOSED", "CANCELLED")
 PRIORITIES = ("LOW", "MEDIUM", "HIGH")
@@ -20,13 +20,8 @@ def show_report(rows, labels, empty_message="Нет данных за выбра
 
 
 def report_rows(api, path, params=None):
-    """Отчёт целиком (до 100 строк); при большем объёме выводится подсказка."""
-    page = session.call(lambda: api.get_page(path, params=params, page=1, page_size=100))
-    if page is None:
-        return None
-    if page.total > len(page.items):
-        st.caption(f"Показаны первые {len(page.items)} строк из {page.total}. Уточните условия отчёта.")
-    return page.items
+    key = "report_" + path.rsplit("/", 1)[-1].replace("-", "_")
+    return api_list(api, path, params or {}, key)
 
 
 def format_moment(value):
@@ -85,13 +80,11 @@ with session.api_client() as api:
 
     st.subheader("Заявки сотрудника")
     st.caption("Q2 · VIEW v_request_card · LEFT JOIN: включая неназначенные заявки и заявки без результата")
-    people = report_rows(api, "/reports/employees")
-    if people is None:
-        st.stop()
-    role_column, person_column = st.columns(2)
-    role = role_column.selectbox("Роль в заявке", ROLES, format_func=ROLES.get, index=0)
-    by_person = {row["employee_id"]: f"{row['full_name']} · {row['email']}" for row in people}
-    employee_id = person_column.selectbox("Сотрудник", by_person, index=None, format_func=by_person.get)
+    role = st.selectbox("Роль в заявке", ROLES, format_func=ROLES.get, index=0)
+    employee_id = api_choice(
+        api, "/reports/employees", "Сотрудник", "report_employee_choice", id_field="employee_id",
+        format_func=lambda row: f"{row['full_name']} · {row['email']}",
+    )
     if role and employee_id:
         employee_requests = report_rows(
             api, "/reports/employee-requests", {"role": role, "employee_id": employee_id}

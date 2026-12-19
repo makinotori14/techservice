@@ -1,7 +1,7 @@
 import streamlit as st
 
 import session
-from ui import api_list, select_sort
+from ui import api_choice, api_list, select_sort
 
 
 st.title("Диспетчерская")
@@ -78,24 +78,15 @@ if request_id not in new_requests:
 st.text(new_requests[request_id]["description"])
 
 with session.api_client() as api:
-    technicians = session.call(lambda: api.get_page(
-        "/dispatch/technicians", page=1, page_size=100,
-    ).items)
-if technicians is None:
-    st.stop()
-if not technicians:
-    st.info("Нет активных сотрудников с правом ремонта.")
-    st.stop()
-if technicians and len(technicians) == 100:
-    st.caption("Показаны первые 100 техников. Уточните список в справочнике сотрудников.")
-
-by_id = {row["employee_id"]: f"{row['full_name']} · {row['email']}" for row in technicians}
+    technician_id = api_choice(
+        api, "/dispatch/technicians", "Техник", f"dispatch_technician_{request_id}", id_field="employee_id",
+        format_func=lambda row: f"{row['full_name']} · {row['email']}",
+    )
 with st.form(f"assign_request_{request_id}"):
-    technician_id = st.selectbox("Техник", by_id, index=None, format_func=by_id.get)
     submitted = st.form_submit_button("Назначить техника")
 
 if submitted:
-    if technician_id not in by_id:
+    if technician_id is None:
         st.error("Выберите активного техника.")
     else:
         with session.api_client() as api:

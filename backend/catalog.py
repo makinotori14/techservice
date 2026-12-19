@@ -8,8 +8,8 @@ from backend.auth import CurrentEmployee, Dispatcher, DispatcherWriter, EMPLOYEE
 from backend.db import Db, paginate, required
 from backend.schemas import (
     Employee, EmployeeCreate, EmployeeFilters, EmployeeWrite, Equipment, EquipmentFilters,
-    EquipmentTypeWrite, EquipmentWrite, Id, NameWrite, NamedRecord, Page, Pagination,
-    PasswordWrite, Room, RoomWrite,
+    EquipmentTypeWrite, EquipmentWrite, Id, NameWrite, NamedRecord, Page,
+    PasswordWrite, Room, RoomWrite, SearchPagination,
 )
 
 
@@ -67,11 +67,17 @@ def named_reference(path, table, id_column, body_model):
     table_sql = sql.Identifier(table)
     id_sql = sql.Identifier(id_column)
 
-    def list_records(db: Db, employee: CurrentEmployee, pagination: Annotated[Pagination, Query()]):
+    def list_records(db: Db, employee: CurrentEmployee, pagination: Annotated[SearchPagination, Query()]):
         return paginate(
-            db, sql.SQL("SELECT {} AS id, name FROM {}").format(id_sql, table_sql),
-            {}, pagination, "name ASC, id ASC",
+            db, sql.SQL("SELECT {} AS id, name FROM {} WHERE strpos(lower(name), lower(%(search)s)) > 0").format(id_sql, table_sql),
+            {"search": pagination.search}, pagination, "name ASC, id ASC",
         )
+
+    def get_record(record_id: Id, db: Db, employee: CurrentEmployee):
+        return required(db.execute(
+            sql.SQL("SELECT {} AS id, name FROM {} WHERE {} = %s").format(id_sql, table_sql, id_sql),
+            (record_id,),
+        ).fetchone())
 
     def create_record(body: body_model, db: Db, employee: DispatcherWriter):
         return db.execute(
@@ -94,6 +100,7 @@ def named_reference(path, table, id_column, body_model):
 
     base = f"/references/{path}"
     router.add_api_route(base, list_records, methods=["GET"], response_model=Page[NamedRecord], name=f"list_{table}")
+    router.add_api_route(base + "/{record_id}", get_record, methods=["GET"], response_model=NamedRecord, name=f"get_{table}")
     router.add_api_route(base, create_record, methods=["POST"], response_model=NamedRecord, status_code=201, name=f"create_{table}")
     router.add_api_route(base + "/{record_id}", update_record, methods=["PUT"], response_model=NamedRecord, name=f"update_{table}")
     router.add_api_route(base + "/{record_id}", delete_record, methods=["DELETE"], status_code=204, name=f"delete_{table}")
@@ -105,8 +112,17 @@ named_reference("fault-categories", "fault_categories", "fault_category_id", Nam
 
 
 @router.get("/references/rooms", response_model=Page[Room])
-def list_rooms(db: Db, employee: CurrentEmployee, pagination: Annotated[Pagination, Query()]):
-    return paginate(db, "SELECT room_id, building, room_number FROM rooms", {}, pagination, "building, room_number, room_id")
+def list_rooms(db: Db, employee: CurrentEmployee, pagination: Annotated[SearchPagination, Query()]):
+    return paginate(
+        db, """SELECT room_id, building, room_number FROM rooms
+               WHERE strpos(lower(building || ' ' || room_number), lower(%(search)s)) > 0""",
+        {"search": pagination.search}, pagination, "building, room_number, room_id",
+    )
+
+
+@router.get("/references/rooms/{room_id}", response_model=Room)
+def get_room(room_id: Id, db: Db, employee: CurrentEmployee):
+    return required(db.execute("SELECT room_id, building, room_number FROM rooms WHERE room_id = %s", (room_id,)).fetchone())
 
 
 @router.post("/references/rooms", response_model=Room, status_code=201)

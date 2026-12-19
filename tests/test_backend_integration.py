@@ -222,6 +222,43 @@ class BackendIntegrationTests(unittest.TestCase):
             self.assertEqual(response.status_code, 200, response.text)
             self.assertEqual(self.client.get("/auth/me", auth=None, headers={"Authorization": "Bearer " + token}).status_code, 401)
 
+    def test_search_and_pagination_reach_late_reference_and_people_records(self):
+        prefix = "PAGE-" + self.suffix
+        self.conn.execute(
+            "INSERT INTO departments (name) SELECT %s || lpad(i::text, 3, '0') FROM generate_series(1, 151) i",
+            (prefix,),
+        )
+        response = self.client.get("/references/departments", params={"search": prefix, "page": 8, "page_size": 20})
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()["total"], 151)
+        self.assertEqual(response.json()["items"][0]["name"], prefix + "141")
+        record = response.json()["items"][-1]
+        self.assertEqual(self.client.get(f"/references/departments/{record['id']}").json(), record)
+        self.conn.execute(
+            "INSERT INTO rooms (building, room_number) SELECT %s, lpad(i::text, 3, '0') FROM generate_series(1, 151) i",
+            (prefix,),
+        )
+        response = self.client.get("/references/rooms", params={"search": prefix, "page": 8})
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()["items"][0]["room_number"], "141")
+        room = response.json()["items"][-1]
+        self.assertEqual(self.client.get(f"/references/rooms/{room['room_id']}").json(), room)
+        self.conn.execute(
+            """INSERT INTO employees (department_id, full_name, email, password_hash, can_repair)
+               SELECT %s, %s || lpad(i::text, 3, '0'), %s || i || '@test.example', %s, TRUE
+               FROM generate_series(1, 151) i""",
+            (self.department, prefix, prefix.lower(), self.password_hash),
+        )
+        response = self.client.get("/reports/employees", params={"search": prefix, "page": 8})
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()["total"], 151)
+        self.assertEqual(response.json()["items"][0]["full_name"], prefix + "141")
+        self.login(self.dispatcher_email)
+        response = self.client.get("/dispatch/technicians", params={"search": prefix, "page": 8})
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()["total"], 151)
+        self.assertEqual(response.json()["items"][0]["full_name"], prefix + "141")
+
 
 if __name__ == "__main__":
     unittest.main()

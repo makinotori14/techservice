@@ -6,7 +6,7 @@ from backend.auth import CurrentEmployee, Dispatcher, DispatcherWriter, Technici
 from backend.db import Db, paginate, required
 from backend.schemas import (
     Assignment, Completion, Id, Page, Pagination, Person, RequestCard, RequestCreate,
-    RequestFilters, RequestId, RequestListFilters, Result, Work, WorkCreate, WorkId,
+    RequestFilters, RequestId, RequestListFilters, Result, SearchPagination, Work, WorkCreate, WorkId,
 )
 
 
@@ -143,8 +143,9 @@ def dispatch_queue(db: Db, employee: Dispatcher, filters: Annotated[RequestFilte
 
 
 @router.get("/dispatch/technicians", response_model=Page[Person], tags=["Диспетчерская"])
-def dispatch_technicians(db: Db, employee: Dispatcher, pagination: Annotated[Pagination, Query()]):
+def dispatch_technicians(db: Db, employee: Dispatcher, pagination: Annotated[SearchPagination, Query()]):
     return paginate(
-        db, "SELECT employee_id, full_name, email FROM employees WHERE is_active AND can_repair",
-        {}, pagination, "full_name ASC, employee_id ASC",
+        db, """SELECT employee_id, full_name, email FROM employees WHERE is_active AND can_repair
+               AND (strpos(lower(full_name), lower(%(search)s)) > 0 OR strpos(lower(email), lower(%(search)s)) > 0)""",
+        {"search": pagination.search}, pagination, "full_name ASC, employee_id ASC",
     )

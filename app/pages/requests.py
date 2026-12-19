@@ -1,43 +1,22 @@
 import streamlit as st
 
 import session
-from ui import api_list, select_sort, works_rows
+from ui import api_choice, api_list, select_sort, works_rows
 
 STATUSES = ("NEW", "ASSIGNED", "IN_PROGRESS", "CLOSED", "CANCELLED")
 PRIORITIES = {"LOW": "Низкий", "MEDIUM": "Обычный", "HIGH": "Высокий"}
 
 
 def show_request_form():
-    search = st.text_input(
-        "Найти оборудование для заявки",
-        placeholder="Инвентарный номер или модель",
-        help="В форме показываются первые 50 действующих единиц оборудования. Уточните поиск, если нужной нет.",
-    ).strip()
     with session.api_client() as api:
-        equipment = session.call(lambda: api.get_page(
-            "/equipment", params={"is_active": True, "search": search}, page=1, page_size=50,
-        ).items)
-        categories = session.call(lambda: api.get_page(
-            "/references/fault-categories", page=1, page_size=100,
-        ).items)
-    if equipment is None or categories is None:
-        return
-    if not equipment:
-        st.info("Действующее оборудование по этому поиску не найдено.")
-        return
-    if not categories:
-        st.info("Справочник категорий неисправностей пуст.")
-        return
-
-    items = {
-        row["equipment_id"]: f"{row['inventory_number']} · {row['model_name']}"
-        for row in equipment
-    }
-    faults = {row["id"]: row["name"] for row in categories}
+        equipment_id = api_choice(
+            api, "/equipment", "Оборудование", "request_equipment", id_field="equipment_id",
+            format_func=lambda row: f"{row['inventory_number']} · {row['model_name']}",
+            params={"is_active": True}, search_max_chars=180,
+        )
+        category_id = api_choice(api, "/references/fault-categories", "Категория неисправности", "request_category")
 
     with st.form("create_request", clear_on_submit=True):
-        equipment_id = st.selectbox("Оборудование", items, index=None, format_func=items.get)
-        category_id = st.selectbox("Категория неисправности", faults, index=None, format_func=faults.get)
         priority = st.selectbox("Приоритет", PRIORITIES, index=1, format_func=PRIORITIES.get)
         description = st.text_area("Описание неисправности").strip()
         submitted = st.form_submit_button("Зарегистрировать заявку")
@@ -45,7 +24,7 @@ def show_request_form():
     if not submitted:
         return
     if (
-        equipment_id not in items or category_id not in faults
+        equipment_id is None or category_id is None
         or priority not in PRIORITIES or not description
     ):
         st.error("Выберите оборудование, категорию и приоритет и заполните описание.")
@@ -140,15 +119,9 @@ if request["status"] == "NEW" and st.button("Отменить заявку"):
 
 st.subheader("Выполненные работы")
 with session.api_client() as api:
-    works_page = session.call(lambda: api.get_page(
-        f"/requests/{request_id}/works", page=1, page_size=100,
-    ))
-if works_page is None:
-    st.stop()
-if works_page.items:
-    if works_page.total > len(works_page.items):
-        st.caption(f"Показаны первые {len(works_page.items)} работ из {works_page.total}.")
-    st.dataframe(works_rows(works_page.items), hide_index=True)
+    works = api_list(api, f"/requests/{request_id}/works", {}, "requests_works")
+if works:
+    st.dataframe(works_rows(works), hide_index=True)
 else:
     st.info("Выполненных работ пока нет.")
 

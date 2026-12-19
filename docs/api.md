@@ -127,13 +127,13 @@ credentials и токены дают доступ предъявителю. CORS
 | GET, POST | `/equipment` | Каталог / создание |
 | GET, PUT | `/equipment/{id}` | Просмотр / полное обновление |
 | GET, POST | `/references/departments` | Подразделения |
-| PUT, DELETE | `/references/departments/{id}` | Изменение / удаление |
+| GET, PUT, DELETE | `/references/departments/{id}` | Просмотр / изменение / удаление |
 | GET, POST | `/references/equipment-types` | Виды оборудования |
-| PUT, DELETE | `/references/equipment-types/{id}` | Изменение / удаление |
+| GET, PUT, DELETE | `/references/equipment-types/{id}` | Просмотр / изменение / удаление |
 | GET, POST | `/references/fault-categories` | Категории неисправностей |
-| PUT, DELETE | `/references/fault-categories/{id}` | Изменение / удаление |
+| GET, PUT, DELETE | `/references/fault-categories/{id}` | Просмотр / изменение / удаление |
 | GET, POST | `/references/rooms` | Кабинеты |
-| PUT, DELETE | `/references/rooms/{id}` | Изменение / удаление |
+| GET, PUT, DELETE | `/references/rooms/{id}` | Просмотр / изменение / удаление |
 | GET, POST | `/employees` | Список / создание сотрудников |
 | GET, PUT | `/employees/{id}` | Просмотр / обновление профиля |
 | PUT | `/employees/{id}/password` | Сброс пароля диспетчером, тело `password`, ответ `204` |
@@ -148,6 +148,9 @@ PUT заменяет все изменяемые поля, не является
 Фильтры оборудования: `search` (инвентарный номер или модель), `equipment_type_id`,
 `is_active`, `sort_by=inventory_number|equipment_id`, `direction=asc|desc`.
 Фильтры сотрудников: `search` (ФИО или почта), `is_active`, `can_repair`.
+Списки `/references/*` поддерживают `search`: по названию, а кабинеты — по зданию
+и номеру. `/dispatch/technicians` и `/reports/employees` поддерживают `search`
+по ФИО и почте. Поиск выполняется до подсчёта строк и SQL-пагинации.
 Почта задаётся только при создании сотрудника и нормализуется в нижний регистр;
 при обновлении профиля она не меняется. Пароли и хеши в ответах отсутствуют.
 Полные схемы создания и обновления доступны в Swagger.
@@ -159,10 +162,15 @@ PUT заменяет все изменяемые поля, не является
 | Метод | Путь | Назначение |
 |---|---|---|
 | GET | `/imports/requests/template` | Скачать CSV-шаблон |
-| POST | `/imports/requests/preview` | Проверить формат и показать первые 20 строк, без записи |
+| POST | `/imports/requests/preview` | Проверить формат и вернуть страницу строк, без записи |
 | POST | `/imports/requests` | Создать заявки, ответ `{accepted, rejected}` с исходными номерами строк |
 
 Действуют прежние ограничения: UTF-8, разделитель `;`, до 5 МБ и 10 000 строк.
+Предпросмотр принимает query-параметры `page` и `page_size` (по умолчанию 1 и 20,
+размер от 1 до 100). Ответ — `{total, rows}`; `line` сохраняет исходный номер
+строки CSV, а не номер на выбранной странице. Переключение страниц предпросмотра
+не вызывает импорт. Готовые `accepted` / `rejected` интерфейс листает локально,
+не повторяя запрос записи.
 Предпросмотр проверяет структуру CSV, а наличие записей и бизнес-правила проверяет
 импорт. Файл не сохраняется приложением; multipart-загрузчик может временно
 использовать системный временный файл. Корректные строки принимаются независимо
