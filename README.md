@@ -331,6 +331,11 @@ python -m unittest discover -s tests -v
 для видимости между подключениями и затем удаляют их адресно. HTTP-клиент,
 сессия и страницы Streamlit проверяются отдельно — без БД и работающего API:
 
+В этих тестах оставлены значимые проверки: HTTP-ошибки, вход и cookie,
+пагинация, отсутствие повторного импорта и регрессия вкладки сотрудников.
+Жизненный цикл, CRUD и отчёты проверяются на PostgreSQL; их дубли с моками,
+проверки оформления, простых обёрток и настроек исключены.
+
 ```bash
 python -m unittest discover -s tests -p 'test_frontend*.py' -v
 python -m unittest discover -s tests -p test_import_page.py -v

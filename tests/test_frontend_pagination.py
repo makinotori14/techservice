@@ -1,7 +1,6 @@
 """Переходы за первые 100 строк, независимые списки и безопасные rerun."""
 
 from contextlib import contextmanager
-from datetime import date
 from pathlib import Path
 import sys
 import unittest
@@ -13,7 +12,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "app"))
 
 from api_client import ApiPage
-from test_frontend_pages import EMPLOYEE, FakeApi, page_of
+from test_frontend_pages import EMPLOYEE, FakeApi
 
 
 def collection(rows):
@@ -160,46 +159,6 @@ class FrontendPaginationTests(unittest.TestCase):
                 page.selectbox(key=selection).set_value(2).run()
                 self.assertEqual(page.session_state[f"{key}_page"], 1)
                 self.assertTrue(any(path == "/requests/2/works" and params["page"] == 1 for path, params in api.calls))
-
-    def test_dispatch_can_assign_technician_after_100(self):
-        def queue(**kwargs):
-            return {"request_id": 1} if "json" in kwargs else collection([card()])(**kwargs)
-        api = FakeApi(**{
-            "/dispatch/queue": collection([card()]), "/requests/1/assign": queue,
-            "/dispatch/technicians": collection([{"employee_id": i, "full_name": f"Техник {i:03}", "email": f"tech{i}@test.example"} for i in range(1, 152)]),
-        })
-        with running("dispatch", api) as (page, _):
-            page.selectbox(key="dispatch_list_selection").set_value(1).run()
-            page.number_input(key="dispatch_technician_1_jump").set_value(8).run()
-            page.selectbox(key="dispatch_technician_1_selection").set_value(151).run()
-            next(button for button in page.button if button.label == "Назначить техника").click().run()
-            self.assertFalse(page.exception)
-            writes = [kwargs["json"] for path, kwargs in api.calls if path == "/requests/1/assign"]
-            self.assertEqual(writes, [{"technician_id": 151}])
-
-    def test_every_report_and_employee_selector_can_reach_later_pages(self):
-        row = dict(card(), unknown_cancellations=0, refreshed_at="2026-12-19T10:00:00Z")
-        rows = [dict(row, request_id=i) for i in range(1, 152)]
-        reports = ("categories", "equipment", "workload", "technicians", "monthly", "closed-durations", "category-summary", "employee-requests")
-        handlers = {f"/reports/{name}": collection(rows) for name in reports}
-        handlers["/reports/request-cards"] = collection(rows)
-        handlers["/reports/employees"] = collection([{"employee_id": i, "full_name": f"Сотрудник {i:03}", "email": f"e{i}@test.example"} for i in range(1, 152)])
-        api = FakeApi(**handlers)
-        with running("reports", api) as (page, _):
-            page.number_input(key="report_employee_choice_jump").set_value(8).run()
-            page.selectbox(key="report_employee_choice_selection").set_value(151).run()
-            for report in reports:
-                key = "report_" + report.replace("-", "_")
-                page.number_input(key=f"{key}_jump").set_value(8).run()
-                self.assertFalse(page.exception)
-                calls = [params for path, params in api.calls if path == f"/reports/{report}"]
-                self.assertEqual(calls[-1]["page"], 8)
-            page.number_input(key="reports_card_jump").set_value(8).run()
-            self.assertEqual(page.session_state["report_workload_page"], 8)
-            page.date_input[0].set_value(date(2026, 2, 1)).run()
-            self.assertFalse(page.exception)
-            self.assertEqual(page.session_state["report_workload_page"], 1)
-            self.assertEqual(page.session_state["report_monthly_page"], 1)
 
     def test_deleted_last_page_and_page_size_changes_are_clamped(self):
         rows = [{"id": i} for i in range(1, 22)]
