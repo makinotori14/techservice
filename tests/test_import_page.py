@@ -11,9 +11,18 @@ ROOT = Path(__file__).resolve().parent.parent
 PAGE = ROOT / "app" / "pages" / "import_requests.py"
 # Те же пути импорта, что при запуске Streamlit app/main.py.
 sys.path.insert(0, str(ROOT / "app"))
-import auth
 import db
 import request_import
+
+from api_client import BasicCredentials
+import session
+
+
+EMPLOYEE = {"employee_id": 1, "department_id": 1, "full_name": "Тестовый сотрудник",
+            "email": "test@example.com", "can_assign": True, "can_repair": False,
+            "is_active": True}
+
+
 
 
 class ImportPageTests(unittest.TestCase):
@@ -120,20 +129,43 @@ class ImportPageTests(unittest.TestCase):
     def test_navigation_only_offers_import_to_dispatcher(self):
         for can_assign in (False, True):
             with self.subTest(can_assign=can_assign):
-                employees = {
-                    "test@example.com": {
-                        "employee_id": 1, "full_name": "Тестовый сотрудник",
-                        "is_active": True, "can_assign": can_assign, "can_repair": False,
-                    },
-                }
-                page = AppTest.from_file(str(ROOT / "app" / "main.py"), default_timeout=15)
-                page.session_state["authentication_status"] = True
-                page.session_state["username"] = "test@example.com"
-                with patch.object(auth, "get_authenticator", return_value=(Mock(), employees)), patch("streamlit.navigation") as navigation:
+                api = FakeApi(**{"/auth/me": dict(EMPLOYEE, can_assign=can_assign)})
+                with (
+                    patch("session.get_client", return_value=api),
+                    patch("requests.sessions.Session.request") as http,
+                    patch("streamlit.navigation") as navigation,
+                ):
+                    page = AppTest.from_file(str(ROOT / "app" / "main.py"), default_timeout=20)
+                    page.session_state[session.CREDENTIALS_KEY] = BasicCredentials(
+                        email="test@example.com", password="x"
+                    )
                     page.run()
                 self.assertFalse(page.exception)
-                pages = navigation.call_args.args[0]
-                titles = [entry.title for entry in pages]
+                titles = [entry.title for entry in navigation.call_args.args[0]]
                 self.assertEqual("Импорт заявок" in titles, can_assign)
                 if can_assign:
                     self.assertEqual(titles.index("Импорт заявок"), titles.index("Диспетчерская") + 1)
+                http.assert_not_called()
+
+
+class FakeApi:
+    def __init__(self, **handlers):
+        self.handlers = handlers
+        self.calls = []
+
+    def get(self, path, params=None):
+        self.calls.append((path, params))
+        return self.handlers[path]
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+    def close(self):
+        pass
+
+
+FakeApi.can_assign = False
+
