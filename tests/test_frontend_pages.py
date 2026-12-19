@@ -180,6 +180,40 @@ class FrontendPagesTests(unittest.TestCase):
         self.assertEqual(path, "/requests")
         self.assertEqual(kwargs["scope"], "mine")
 
+    def test_employees_tab_renders_department_names_and_creation_form(self):
+        api = FakeApi(**{
+            "/employees": page_of([dict(EMPLOYEE)]),
+            "/references/departments": page_of([{"id": 2, "name": "ИТ"}]),
+        })
+        page, http = run_page("references", api, reference_tabs="Сотрудники")
+        self.assertFalse(page.exception)
+        self.assertEqual(page.dataframe[0].value["department"].tolist(), ["ИТ"])
+        self.assertEqual(page.expander[0].label, "Новый сотрудник")
+        self.assertIn("ИТ", page.selectbox[0].options)
+        http.assert_not_called()
+
+    def test_employees_tab_handles_empty_departments(self):
+        api = FakeApi(**{
+            "/employees": page_of([]),
+            "/references/departments": page_of([]),
+        })
+        page, http = run_page("references", api, reference_tabs="Сотрудники")
+        self.assertFalse(page.exception)
+        self.assertEqual(page.info[0].value, "Сначала добавьте подразделение.")
+        self.assertFalse(page.expander)
+        http.assert_not_called()
+
+    def test_employees_tab_reports_department_loading_error(self):
+        api = FakeApi(**{
+            "/employees": page_of([]),
+            "/references/departments": FakeApiError(),
+        })
+        page, http = run_page("references", api, reference_tabs="Сотрудники")
+        self.assertFalse(page.exception)
+        self.assertTrue(page.error)
+        self.assertFalse(page.expander)
+        http.assert_not_called()
+
 
 class FakeApiError:
     def __call__(self, **kwargs):

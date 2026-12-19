@@ -232,10 +232,10 @@ def show_employees():
         if page is None:
             return
         employees = page.items
-        departments_page = load_named_records(api, "/references/departments")
-        if departments_page is None:
+        department_records = load_named_records(api, "/references/departments")
+        if department_records is None:
             return
-        departments = {row["id"]: row["name"] for row in departments_page.items}
+        departments = {row["id"]: row["name"] for row in department_records}
 
         if employees:
             if page.total > len(employees):
