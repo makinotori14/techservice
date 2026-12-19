@@ -1,6 +1,7 @@
 """API → ограниченная роль PostgreSQL. Только отдельная тестовая БД, полный rollback."""
 
 import os
+import hashlib
 import re
 import unittest
 from uuid import uuid4
@@ -187,6 +188,39 @@ class BackendIntegrationTests(unittest.TestCase):
             self.assertEqual(self.client.get(path).status_code, 200, path)
         self.login(self.technician_email)
         self.assertEqual(self.client.get("/repairs").status_code, 200)
+
+    def session_token(self):
+        response = self.client.post("/auth/login", auth=None, json={"email": self.reporter_email, "password": self.password})
+        self.assertEqual(response.status_code, 200, response.text)
+        return response.json()["access_token"]
+
+    def test_bearer_session_logout_expiry_and_password_reset(self):
+        token = self.session_token()
+        headers = {"Authorization": "Bearer " + token}
+        self.assertEqual(self.client.get("/auth/me", auth=None, headers=headers).status_code, 200)
+        self.assertEqual(self.client.post("/auth/logout", auth=None, headers=headers).status_code, 204)
+        self.assertEqual(self.client.get("/auth/me", auth=None, headers=headers).status_code, 401)
+        expired = "b" * 64
+        self.conn.execute(
+            """INSERT INTO auth_sessions (token_hash, employee_id, created_at, expires_at)
+               VALUES (%s, %s, CURRENT_TIMESTAMP - interval '2 days', CURRENT_TIMESTAMP - interval '1 day')""",
+            (hashlib.sha256(expired.encode()).hexdigest(), self.reporter),
+        )
+        self.assertEqual(self.client.get("/auth/me", auth=None, headers={"Authorization": "Bearer " + expired}).status_code, 401)
+        token = self.session_token()
+        self.login(self.dispatcher_email)
+        self.assertEqual(self.client.put(f"/employees/{self.reporter}/password", json={"password": "changed-password"}).status_code, 204)
+        self.assertEqual(self.client.get("/auth/me", auth=None, headers={"Authorization": "Bearer " + token}).status_code, 401)
+
+    def test_disabling_employee_revokes_tokens_even_after_reactivation(self):
+        token = self.session_token()
+        self.login(self.dispatcher_email)
+        for active in (False, True):
+            response = self.client.put(f"/employees/{self.reporter}", json={
+                "department_id": self.department, "full_name": "reporter", "is_active": active,
+            })
+            self.assertEqual(response.status_code, 200, response.text)
+            self.assertEqual(self.client.get("/auth/me", auth=None, headers={"Authorization": "Bearer " + token}).status_code, 401)
 
 
 if __name__ == "__main__":

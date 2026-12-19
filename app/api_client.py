@@ -5,6 +5,7 @@
 """
 
 import base64
+import re
 from dataclasses import dataclass, field
 from datetime import date, datetime
 from enum import Enum
@@ -48,6 +49,24 @@ class _UTF8BasicAuth(AuthBase):
 
     def __call__(self, request):
         request.headers["Authorization"] = self._header
+        return request
+
+
+@dataclass(frozen=True)
+class BearerCredentials:
+    token: str = field(repr=False)
+
+    def __post_init__(self):
+        if not re.fullmatch(r"[0-9a-f]{64}", self.token):
+            raise ValueError("Некорректный токен API-сессии.")
+
+
+class _BearerAuth(AuthBase):
+    def __init__(self, credentials):
+        self._token = credentials.token
+
+    def __call__(self, request):
+        request.headers["Authorization"] = "Bearer " + self._token
         return request
 
 
@@ -121,13 +140,15 @@ def _error_message(response):
 
 
 class ApiClient:
-    def __init__(self, settings: ApiSettings | None = None, credentials: BasicCredentials | None = None):
+    def __init__(self, settings: ApiSettings | None = None, credentials: BasicCredentials | BearerCredentials | None = None):
         self.settings = settings if settings is not None else api_settings()
         self._session = requests.Session()
         # Не используем случайные credentials из ~/.netrc или HTTP_PROXY окружения.
         self._session.trust_env = False
         self._session.headers["Accept"] = "application/json"
-        if credentials is not None:
+        if isinstance(credentials, BearerCredentials):
+            self._session.auth = _BearerAuth(credentials)
+        elif credentials is not None:
             self._session.auth = _UTF8BasicAuth(credentials)
 
     def close(self):

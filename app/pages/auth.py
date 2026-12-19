@@ -5,7 +5,10 @@ import session
 st.title("Техсервис")
 
 if st.session_state.get(session.CREDENTIALS_KEY):
-    st.info("Вы уже вошли в систему. Выберите страницу в боковой панели.")
+    if st.session_state.get(session.PENDING_KEY):
+        session.finish_cookie_login()
+    else:
+        st.info("Вы уже вошли в систему. Выберите страницу в боковой панели.")
     st.stop()
 
 with st.form("login", clear_on_submit=True):
@@ -22,4 +25,4 @@ if submitted:
         except session.ApiError as error:
             st.error(str(error))
         else:
-            st.rerun()
+            session.finish_cookie_login()

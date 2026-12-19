@@ -2,6 +2,7 @@
 
 from collections import deque
 import base64
+import hashlib
 from datetime import datetime, timezone
 import unittest
 from unittest.mock import MagicMock, patch
@@ -106,6 +107,29 @@ class BackendTests(unittest.TestCase):
         del app.dependency_overrides[current_employee]
         self.auth_row["password_hash"] = "invalid"
         self.assertEqual(self.client.get("/auth/me").status_code, 401)
+
+    def test_login_returns_opaque_token_and_stores_only_hash(self):
+        self.results.extend([{}, {"expires_at": datetime(2026, 12, 20, tzinfo=timezone.utc)}])
+        response = self.client.post("/auth/login", auth=None, json={"email": "person@test.example", "password": "test-password"})
+        self.assertEqual(response.status_code, 200, response.text)
+        token = response.json()["access_token"]
+        self.assertEqual(len(token), 64)
+        self.assertEqual(self.queries[-1][1][0], hashlib.sha256(token.encode()).hexdigest())
+        self.assertEqual(response.headers["cache-control"], "no-store")
+        self.assertNotIn("password", response.text)
+
+    def test_bearer_auth_reads_active_session_and_logout_deletes_it(self):
+        del app.dependency_overrides[current_employee]
+        self.results.append(self.employee.model_dump())
+        response = self.client.get("/auth/me", auth=None, headers={"Authorization": "Bearer " + "a" * 64})
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertIn("s.expires_at > CURRENT_TIMESTAMP", self.queries[-1][0])
+        self.results.extend([self.employee.model_dump(), {}])
+        response = self.client.post("/auth/logout", auth=None, headers={"Authorization": "Bearer " + "a" * 64})
+        self.assertEqual(response.status_code, 204, response.text)
+        self.assertIn("DELETE FROM auth_sessions", self.queries[-1][0])
+        self.results.append(None)
+        self.assertEqual(self.client.get("/auth/me", auth=None, headers={"Authorization": "Bearer " + "a" * 64}).status_code, 401)
 
     def test_utf8_password_and_malformed_basic_header(self):
         del app.dependency_overrides[current_employee]

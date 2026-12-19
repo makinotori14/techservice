@@ -39,6 +39,7 @@ def setup_db() -> None:
         conn.execute(
             (ROOT / "sql" / "core" / "triggers.sql").read_text(encoding="utf-8-sig")
         )
+        conn.execute((ROOT / "sql" / "core" / "auth_sessions.sql").read_text(encoding="utf-8-sig"))
         # Аналитические представления и сводка по категориям
         conn.execute(
             (ROOT / "sql" / "core" / "analytics.sql").read_text(encoding="utf-8-sig")

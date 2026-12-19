@@ -9,7 +9,7 @@ from backend.db import Db, database_error
 
 app = FastAPI(
     title="Техсервис API", version="0.1.0",
-    description="API текущего функционала. HTTP Basic: почта и пароль сотрудника. Все списки имеют SQL-пагинацию.",
+    description="API текущего функционала. Bearer-сессия через /auth/login или HTTP Basic. Все списки имеют SQL-пагинацию.",
 )
 
 
@@ -44,6 +44,7 @@ async def health() -> dict[str, str]:
 
 
 # Проверяем наличие credentials до открытия подключения к БД.
+app.include_router(auth.public_router)
 api = APIRouter(dependencies=[Depends(auth.security)])
 for router in (auth.router, requests.router, catalog.router, imports.router, reports.router):
     api.include_router(router)

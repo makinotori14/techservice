@@ -15,7 +15,7 @@ PAGE = ROOT / "app" / "pages" / "import_requests.py"
 sys.path.insert(0, str(ROOT / "app"))
 
 import session  # noqa: E402
-from api_client import ApiError, BasicCredentials  # noqa: E402
+from api_client import ApiError, BearerCredentials  # noqa: E402
 
 
 TEMPLATE = (ROOT / "data" / "requests_example.csv").read_bytes()
@@ -218,13 +218,13 @@ class ImportPageTests(unittest.TestCase):
                 api = FakeApi(**{"/auth/me": dict(EMPLOYEE, can_assign=can_assign)})
                 with (
                     patch("session.get_client", return_value=api),
+                    patch("session.init_authenticator") as auth_factory,
                     patch("requests.sessions.Session.request") as http,
                     patch("streamlit.navigation") as navigation,
                 ):
+                    auth_factory.return_value.authentication_controller.authentication_model.credentials = {"usernames": {}}
                     page = AppTest.from_file(str(ROOT / "app" / "main.py"), default_timeout=20)
-                    page.session_state[session.CREDENTIALS_KEY] = BasicCredentials(
-                        email="test@example.com", password="x"
-                    )
+                    page.session_state[session.CREDENTIALS_KEY] = BearerCredentials("a" * 64)
                     page.run()
                 self.assertFalse(page.exception)
                 titles = [entry.title for entry in navigation.call_args.args[0]]

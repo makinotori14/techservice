@@ -116,6 +116,17 @@ class EmployeeCreate(EmployeeWrite, PasswordWrite):
         return value.strip().lower() if isinstance(value, str) else value
 
 
+class LoginInput(PasswordWrite):
+    email: str = Field(min_length=1, max_length=255)
+
+
+class LoginResult(BaseModel):
+    access_token: str
+    token_type: Literal["bearer"] = "bearer"
+    expires_at: datetime
+    employee: Employee
+
+
 class EquipmentWrite(Input):
     inventory_number: str = Field(min_length=1, max_length=60)
     model_name: str = Field(min_length=1, max_length=180)
