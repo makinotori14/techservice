@@ -1,29 +1,12 @@
-"""Замер Q1, Q5 и выборки участий сотрудника до и после индексов.
-
-Скрипт сохраняет SQL исходных замеров до перевода Streamlit на HTTP API:
-Q1 - очередь диспетчера (REQUEST_DETAILS + фильтры + SQL-пагинация),
-Q5 - трудозатраты периода (app/reports_sql.py WORKLOAD_PERIOD, узкий месяц и
-весь период), участия сотрудника - «Мои ремонты» (EXISTS по участникам,
-страница LIMIT 20). Каждая выборка выполняется пять раз командой
-EXPLAIN (ANALYZE, BUFFERS, TIMING OFF, SUMMARY ON), берётся медиана времени.
-
-Сначала измеряется чтение без трёх индексов и с индексами из
-sql/updates/analytics_indexes.sql. Затем отдельно замеряется INSERT на 8000
-работ в обеих конфигурациях. Тестовые вставки и временное удаление индексов
-откатываются. Результаты и условия замера сохраняются в docs/index_measurements.md.
-
-Запуск от имени администратора отдельной БД с большим набором
-(scripts/gen_data.py --mode benchmark --requests 100000).
-
-    python scripts/measure_indexes.py [--output docs/index_measurements.md]
-"""
+"""Замер чтения и записи до/после индексов на отдельной БД с benchmark-набором."""
 
 import argparse
+import json
 import os
-import re
 import statistics
 import sys
 import time
+from calendar import monthrange
 from datetime import date
 from pathlib import Path
 
@@ -51,8 +34,7 @@ RUNS = 5
 WRITE_ROWS = 8000
 PAGE = 20
 
-# Фиксированный SQL исходного стенда: не зависит от удалённого frontend DB-слоя.
-# Сохраняем JOIN-ы и состав полей, чтобы прежние и новые замеры были сопоставимы.
+# SQL прежних замеров сохраняется для сопоставимости результатов.
 REQUEST_DETAILS = """
     SELECT r.request_id, r.status, r.priority, r.description, r.created_at,
            e.inventory_number, e.model_name, c.name AS category,
@@ -99,31 +81,10 @@ PARTICIPATIONS_PAGE = """
 def admin_connection():
     load_dotenv(ROOT / ".env")
     return psycopg.connect(
-        host=os.getenv("POSTGRES_HOST", "localhost"),
-        port=int(os.environ["POSTGRES_PORT"]),
-        dbname=os.environ["POSTGRES_DB"],
-        user=os.environ["POSTGRES_USER"],
-        password=os.environ["POSTGRES_PASSWORD"],
-        connect_timeout=5,
-        row_factory=dict_row,
+        host=os.getenv("POSTGRES_HOST", "localhost"), port=int(os.environ["POSTGRES_PORT"]),
+        dbname=os.environ["POSTGRES_DB"], user=os.environ["POSTGRES_USER"],
+        password=os.environ["POSTGRES_PASSWORD"], connect_timeout=5, row_factory=dict_row,
     )
-
-
-def table_counts(conn):
-    return {
-        table: conn.execute(f"SELECT count(*) AS total FROM public.{table}").fetchone()["total"]
-        for table in COUNTED_TABLES
-    }
-
-
-def check_counts(conn, baseline):
-    actual = table_counts(conn)
-    if actual != baseline:
-        changed = ", ".join(
-            f"{table} {baseline[table]} → {actual[table]}"
-            for table in baseline if actual[table] != baseline[table]
-        )
-        raise RuntimeError(f"Изменился исходный набор данных: {changed}")
 
 
 def drop_indexes(conn):
@@ -131,25 +92,20 @@ def drop_indexes(conn):
         conn.execute(sql.SQL("DROP INDEX public.{}").format(sql.Identifier(name)))
 
 
-def explain(conn, statement, params, baseline):
-    """Медиана Execution Time по RUNS прогонам и текст последнего плана."""
-    times, plan_text = [], ""
-    for _ in range(RUNS):
-        check_counts(conn, baseline)
-        rows = conn.execute(
-            "EXPLAIN (ANALYZE, BUFFERS, TIMING OFF, SUMMARY ON, FORMAT TEXT) " + statement,
-            params,
-        ).fetchall()
-        plan_text = "\n".join(row["QUERY PLAN"] for row in rows)
-        times.append(float(re.search(r"Execution Time: ([\d.]+) ms", plan_text).group(1)))
-        check_counts(conn, baseline)
-    return statistics.median(times), plan_text
-
-
-def bulk_write(conn, baseline):
+def explain(conn, statement, params):
     times = []
     for _ in range(RUNS):
-        check_counts(conn, baseline)
+        plan = conn.execute(
+            "EXPLAIN (ANALYZE, BUFFERS, TIMING OFF, FORMAT JSON) " + statement,
+            params,
+        ).fetchone()["QUERY PLAN"][0]
+        times.append(plan["Execution Time"])
+    return statistics.median(times), plan
+
+
+def bulk_write(conn):
+    times = []
+    for _ in range(RUNS):
         with conn.transaction(force_rollback=True):
             started = time.perf_counter()
             inserted = conn.execute(
@@ -166,7 +122,6 @@ def bulk_write(conn, baseline):
             times.append((time.perf_counter() - started) * 1000.0)
             if inserted.rowcount != WRITE_ROWS:
                 raise RuntimeError(f"Ожидалось {WRITE_ROWS} тестовых вставок, получено {inserted.rowcount}")
-        check_counts(conn, baseline)
     return statistics.median(times)
 
 
@@ -192,21 +147,16 @@ def build_cases(conn):
         """
     ).fetchone()
     first_day = busiest["month_start"]
-    next_month_first = date(first_day.year + (first_day.month == 12), first_day.month % 12 + 1, 1)
-    month_last_day = date.fromordinal(next_month_first.toordinal() - 1)
     full_period = {"date_from": bounds["first_day"], "date_to": bounds["last_day"]}
-    month_period = {"date_from": first_day, "date_to": month_last_day}
-    top_name = top_technician["full_name"]
+    month_period = {"date_from": first_day, "date_to": first_day.replace(day=monthrange(first_day.year, first_day.month)[1])}
 
     return [
-        ("Q1", "Очередь диспетчера, первая страница (JOIN, фильтры, ORDER BY, LIMIT 20)",
+        ("Q1", "Очередь диспетчера",
          QUEUE_PAGE,
          {"status": None, "priority": None, "inventory": "", "limit": PAGE, "offset": 0}),
-        ("Q5 (месяц)", f"Трудозатраты за самый загруженный месяц {first_day} (VIEW v_request_workload)",
-         WORKLOAD_PERIOD, dict(month_period)),
-        ("Q5 (весь период)", f"Трудозатраты за период {bounds['first_day']}..{bounds['last_day']} (VIEW v_request_workload)",
-         WORKLOAD_PERIOD, dict(full_period)),
-        ("Q2+", f"«Мои ремонты», техник «{top_name}», первая страница (EXISTS, ORDER BY, LIMIT 20)",
+        ("Q5 (месяц)", f"Трудозатраты за {first_day:%Y-%m}", WORKLOAD_PERIOD, month_period),
+        ("Q5 (весь период)", f"Трудозатраты за {bounds['first_day']}..{bounds['last_day']}", WORKLOAD_PERIOD, full_period),
+        ("Q2+", f"Мои ремонты: {top_technician['full_name']}",
          PARTICIPATIONS_PAGE,
          {"employee_id": top_technician["employee_id"], "role": "TECHNICIAN", "status": None,
           "date_from": None, "date_to": None, "limit": PAGE, "offset": 0}),
@@ -215,51 +165,39 @@ def build_cases(conn):
 
 def build_report(conn, cases, before, after, write_before, write_after, index_sizes, counts):
     version = conn.execute("SELECT version()").fetchone()["version"]
-    volume = ", ".join(f"{table} {counts[table]:,}".replace(",", " ") for table in COUNTED_TABLES)
-    lines = [
-        "# Замер Q1, Q5 и выборки участий сотрудника до и после индексов",
-        "",
-        "## Условия замера",
-        "",
-        f"- Запуск {date.today():%d.%m.%Y} на {version}",
-        "- Стенд — отдельная БД с большим набором, подключение администратора.",
-        f"- Объём данных: {volume}",
-        f"- Метод: EXPLAIN (ANALYZE, BUFFERS, TIMING OFF, SUMMARY ON), {RUNS} прогонов, медиана Execution Time",
-        "- Q1 и Q2+ сохраняют SQL исходного стенда до перевода Streamlit на API: "
-        "scripts/measure_indexes.py (REQUEST_DETAILS + SQL-пагинация). "
-        "Q5 использует общий запрос backend: app/reports_sql.py (WORKLOAD_PERIOD).",
-        "- Чтение измеряется в одном снимке REPEATABLE READ до любых тестовых вставок. "
-        "Количество строк сверяется до и после каждого EXPLAIN. В фазе «до» три индекса временно удаляются.",
-        f"- Запись измеряется отдельно после чтения. Берётся медиана {RUNS} вставок по {WRITE_ROWS} работ "
-        "без времени COMMIT и отката. Каждая вставка откатывается, счётчики сверяются до и после. "
-        "Удаление индексов также откатывается, индексы сохраняются.",
-        "",
-        "## Сводка (медиана, мс)",
-        "",
-        "| Запрос | До | После | Ускорение |",
-        "|---|---:|---:|---:|",
-    ]
+    volume = ", ".join(f"{table}: {count}" for table, count in counts.items())
+    lines = [f"""# Замеры индексов
+
+{date.today():%d.%m.%Y} · {version}
+
+Объём данных: {volume}.
+
+EXPLAIN (ANALYZE, BUFFERS, TIMING OFF, FORMAT JSON), {RUNS} прогонов, медиана Execution Time.
+Чтение — в REPEATABLE READ до тестовых вставок. Запись — без COMMIT и отката.
+Вставки и удаление индексов откатываются. Ниже — планы последних прогонов.
+
+## Сводка (медиана, мс)
+
+| Запрос | До | После | Ускорение |
+|---|---:|---:|---:|"""]
     for (key, _, _, _), (t_before, _), (t_after, _) in zip(cases, before, after):
         speedup = t_before / t_after if t_after else 0.0
         lines.append(f"| {key} | {t_before:.2f} | {t_after:.2f} | ×{speedup:.1f} |")
     overhead = (write_after / write_before - 1.0) * 100.0 if write_before else 0.0
-    lines += [
-        "",
-        f"Стоимость записи (INSERT {WRITE_ROWS} строк repair_works): "
-        f"до {write_before:.1f} мс, после {write_after:.1f} мс "
-        f"(накладные расходы индексов {overhead:+.1f}%).",
-        "",
-        "## Объём индексов после создания",
-        "",
-        "| Индекс | Размер |",
-        "|---|---:|",
-    ]
+    lines += [f"""
+Стоимость записи (INSERT {WRITE_ROWS} строк repair_works): до {write_before:.1f} мс,
+после {write_after:.1f} мс (накладные расходы индексов {overhead:+.1f}%).
+
+## Объём индексов
+
+| Индекс | Размер |
+|---|---:|"""]
     lines += [f"| {name} | {size} |" for name, size in index_sizes]
     lines.append("")
     for heading, results in (("Планы до индексов", before), ("Планы после индексов", after)):
         lines += [f"## {heading}", ""]
         for (key, title, _, _), (_, plan) in zip(cases, results):
-            lines += [f"### {key}: {title}", "", "```", plan, "```", ""]
+            lines += [f"### {key}: {title}", "", "```json", json.dumps(plan, ensure_ascii=False, indent=2), "```", ""]
     return "\n".join(lines) + "\n"
 
 
@@ -271,18 +209,14 @@ def main():
     with admin_connection() as conn:
         conn.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
         conn.execute("SET LOCAL TIME ZONE 'UTC'")
-        baseline = table_counts(conn)
-        total = baseline["repair_requests"]
-        if total < 10000:
-            raise SystemExit(
-                f"В repair_requests только {total} строк - замер не показательен. "
-                "Загрузите большой набор: python scripts/gen_data.py --mode benchmark --requests 100000"
-            )
+        counts = {
+            table: conn.execute(f"SELECT count(*) AS total FROM public.{table}").fetchone()["total"]
+            for table in COUNTED_TABLES
+        }
         cases = build_cases(conn)
         conn.execute(INDEX_MIGRATION.read_text(encoding="utf-8-sig"))
-        conn.execute("ANALYZE repair_requests")
-        conn.execute("ANALYZE repair_works")
-        conn.execute("ANALYZE request_participants")
+        for table in ("repair_requests", "repair_works", "request_participants"):
+            conn.execute(f"ANALYZE {table}")
         index_sizes = [
             (name, conn.execute(
                 "SELECT pg_size_pretty(pg_relation_size(%s::regclass)) AS size", (name,)
@@ -292,14 +226,14 @@ def main():
 
         with conn.transaction(force_rollback=True):
             drop_indexes(conn)
-            before = [explain(conn, statement, params, baseline) for _, _, statement, params in cases]
-        after = [explain(conn, statement, params, baseline) for _, _, statement, params in cases]
+            before = [explain(conn, statement, params) for _, _, statement, params in cases]
+        after = [explain(conn, statement, params) for _, _, statement, params in cases]
 
         with conn.transaction(force_rollback=True):
             drop_indexes(conn)
-            write_before = bulk_write(conn, baseline)
-        write_after = bulk_write(conn, baseline)
-        report_text = build_report(conn, cases, before, after, write_before, write_after, index_sizes, baseline)
+            write_before = bulk_write(conn)
+        write_after = bulk_write(conn)
+        report_text = build_report(conn, cases, before, after, write_before, write_after, index_sizes, counts)
 
     Path(args.output).write_text(report_text, encoding="utf-8")
     print(f"Результаты сохранены: {args.output}")

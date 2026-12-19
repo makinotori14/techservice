@@ -194,7 +194,7 @@ class DatabaseRegressionTests(unittest.TestCase):
         self.assert_priority_uses_column_default()
 
     def test_import_empty_priority_uses_column_default(self):
-        self.run_generator(gen_data.generate_benchmark, 200, 2026)
+        self.run_generator("benchmark", 200, 2026)
         actor = self.conn.execute("SELECT employee_id, email FROM employees WHERE can_assign LIMIT 1").fetchone()
         reporter = self.conn.execute("SELECT email FROM employees WHERE NOT can_assign AND NOT can_repair LIMIT 1").fetchone()
         category = self.conn.execute(
@@ -300,7 +300,7 @@ class DatabaseRegressionTests(unittest.TestCase):
             self.assertEqual(row["backlog_end"], 0)
             self.assertIsNone(row["created_change_percent"])
 
-    def run_generator(self, function, *args, fail_refresh=False):
+    def run_generator(self, *args, fail_refresh=False):
         connection = self.conn
 
         class RefreshFailure:
@@ -330,7 +330,7 @@ class DatabaseRegressionTests(unittest.TestCase):
             patch.object(connection, "row_factory", tuple_row),
             patch.object(gen_data.psycopg, "connect", side_effect=connect), redirect_stdout(io.StringIO()),
         ):
-            function(*args)
+            gen_data.generate(*args)
 
     def assert_summary_is_current(self):
         actual = self.conn.execute("""
@@ -352,13 +352,18 @@ class DatabaseRegressionTests(unittest.TestCase):
         self.assertEqual(actual, expected)
 
     def test_generators_keep_consistent_states_history_and_summary_on_reload(self):
-        self.run_generator(gen_data.generate_demo)
+        self.run_generator("demo")
         demo_ids = self.conn.execute("SELECT request_id FROM repair_requests ORDER BY request_id").fetchall()
         self.assertEqual(len(demo_ids), 1000)
+        self.assertEqual(self.conn.execute("SELECT count(*) FROM equipment").fetchone()["count"], 200)
+        self.assertEqual(self.conn.execute("SELECT count(*) FROM employees").fetchone()["count"], 60)
+        with self.assertRaises(psycopg.errors.UniqueViolation):
+            self.run_generator("demo")
+        self.assertEqual(self.conn.execute("SELECT request_id FROM repair_requests ORDER BY request_id").fetchall(), demo_ids)
         self.assert_summary_is_current()
         for target in (1000, 200):
             with self.subTest(target=target):
-                self.run_generator(gen_data.generate_benchmark, target, 2026)
+                self.run_generator("benchmark", target, 2026)
                 self.assert_summary_is_current()
                 remaining = self.conn.execute("""
                     SELECT r.request_id FROM repair_requests r
@@ -387,11 +392,11 @@ class DatabaseRegressionTests(unittest.TestCase):
                 self.assertEqual(last["backlog_end"], active)
 
     def test_refresh_failure_rolls_back_replacement_and_preserves_summary(self):
-        self.run_generator(gen_data.generate_benchmark, 200, 2026)
+        self.run_generator("benchmark", 200, 2026)
         before = self.conn.execute("SELECT * FROM repair_requests ORDER BY request_id").fetchall()
         summary_before = self.conn.execute("SELECT * FROM mv_category_summary ORDER BY fault_category_id").fetchall()
         with self.assertRaises(psycopg.errors.DivisionByZero):
-            self.run_generator(gen_data.generate_benchmark, 400, 42, fail_refresh=True)
+            self.run_generator("benchmark", 400, 42, fail_refresh=True)
         self.assertEqual(self.conn.execute("SELECT * FROM repair_requests ORDER BY request_id").fetchall(), before)
         self.assertEqual(
             self.conn.execute("SELECT * FROM mv_category_summary ORDER BY fault_category_id").fetchall(),

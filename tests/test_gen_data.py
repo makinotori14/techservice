@@ -10,26 +10,24 @@ from scripts import gen_data
 
 class GeneratorCliTests(unittest.TestCase):
     def test_demo_defaults(self):
-        with patch.object(gen_data, "generate_demo") as demo, patch.object(gen_data, "generate_benchmark") as benchmark:
+        with patch.object(gen_data, "generate") as generate:
             gen_data.main(["--mode", "demo"])
-        demo.assert_called_once_with(seed=42)
-        benchmark.assert_not_called()
+        generate.assert_called_once_with(mode="demo", requests=None, seed=None)
 
     def test_benchmark_defaults(self):
-        with patch.object(gen_data, "generate_demo") as demo, patch.object(gen_data, "generate_benchmark") as benchmark:
+        with patch.object(gen_data, "generate") as generate:
             gen_data.main(["--mode", "benchmark"])
-        benchmark.assert_called_once_with(requests_target=100_000, seed=2026)
-        demo.assert_not_called()
+        generate.assert_called_once_with(mode="benchmark", requests=None, seed=None)
 
     def test_custom_benchmark_size_and_seed(self):
-        with patch.object(gen_data, "generate_benchmark") as benchmark:
+        with patch.object(gen_data, "generate") as generate:
             gen_data.main(["--mode", "benchmark", "--requests", "20000", "--seed", "0"])
-        benchmark.assert_called_once_with(requests_target=20_000, seed=0)
+        generate.assert_called_once_with(mode="benchmark", requests=20_000, seed=0)
 
     def test_custom_demo_seed(self):
-        with patch.object(gen_data, "generate_demo") as demo:
+        with patch.object(gen_data, "generate") as generate:
             gen_data.main(["--mode", "demo", "--seed", "0"])
-        demo.assert_called_once_with(seed=0)
+        generate.assert_called_once_with(mode="demo", requests=None, seed=0)
 
     def test_invalid_arguments_do_not_connect_to_database(self):
         for args in (

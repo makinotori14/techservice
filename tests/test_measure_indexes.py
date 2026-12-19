@@ -1,6 +1,7 @@
 """Проверки запуска стенда замеров без подключения к БД и изменения индексов."""
 
 from datetime import date
+import json
 from pathlib import Path
 import subprocess
 import sys
@@ -15,6 +16,33 @@ ROOT = Path(__file__).resolve().parent.parent
 
 
 class MeasureIndexesTests(unittest.TestCase):
+    def test_explain_uses_json_and_returns_median_and_last_plan(self):
+        conn = Mock()
+        plans = [{"Execution Time": value, "Plan": {"Node Type": "Seq Scan"}} for value in (4, 1, 8, 2, 6)]
+        conn.execute.return_value.fetchone.side_effect = [{"QUERY PLAN": [plan]} for plan in plans]
+        elapsed, plan = measure_indexes.explain(conn, "SELECT %(value)s", {"value": 1})
+        self.assertEqual(elapsed, 4)
+        self.assertEqual(plan, plans[-1])
+        self.assertEqual(conn.execute.call_count, measure_indexes.RUNS)
+        for call in conn.execute.call_args_list:
+            self.assertIn("ANALYZE, BUFFERS", call.args[0])
+            self.assertIn("FORMAT JSON", call.args[0])
+            self.assertEqual(call.args[1], {"value": 1})
+
+    def test_report_contains_comparisons_and_json_plans(self):
+        conn = Mock()
+        conn.execute.return_value.fetchone.return_value = {"version": "PostgreSQL 18"}
+        plan = {"Execution Time": 2, "Plan": {"Node Type": "Seq Scan", "Shared Hit Blocks": 10}}
+        report = measure_indexes.build_report(
+            conn, [("Q1", "Очередь", "SELECT 1", {})], [(10, plan)], [(2, plan)],
+            100, 125, [("test_index", "8 kB")], {"repair_requests": 100000},
+        )
+        self.assertIn("| Q1 | 10.00 | 2.00 | ×5.0 |", report)
+        self.assertIn("+25.0%", report)
+        self.assertIn("| test_index | 8 kB |", report)
+        self.assertIn("repair_requests: 100000", report)
+        self.assertEqual(json.loads(report.split("```json\n")[1].split("\n```")[0]), plan)
+
     def test_help_runs_without_frontend_db_module_or_database(self):
         result = subprocess.run(
             [sys.executable, "scripts/measure_indexes.py", "--help"],
