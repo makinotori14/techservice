@@ -1,47 +1,25 @@
 import streamlit as st
-from streamlit_authenticator.utilities.exceptions import LoginError
 
-from auth import get_authenticator
+import session
 
 st.title("Техсервис")
-auth, employees = get_authenticator()
-was_authenticated = bool(st.session_state.get("authentication_status"))
 
-try:
-    auth.login(
-        fields={
-            "Form name": "Вход",
-            "Username": "Почта",
-            "Password": "Пароль",
-            "Login": "Войти",
-        },
-        clear_on_submit=True,
-    )
-except LoginError:
-    # Например, cookie осталась от сотрудника, которого больше нет в БД.
-    auth.cookie_controller.delete_cookie()
-    st.session_state["logout"] = True
-    st.error("Сохранённый вход недействителен. Войдите заново.")
+if st.session_state.get(session.CREDENTIALS_KEY):
+    st.info("Вы уже вошли в систему. Выберите страницу в боковой панели.")
     st.stop()
 
-if st.session_state.get("authentication_status"):
-    employee = employees.get(st.session_state["username"])
-    if employee and employee["is_active"]:
-        if auth.cookie_controller.get_cookie():
-            st.session_state["auth_cookie_pending"] = False
-            st.rerun()
-        # Не убираем компонент записи cookie до подтверждения от браузера.
-        # При первом входе его уже отрисовал auth.login().
-        if was_authenticated:
-            auth.cookie_controller.set_cookie()
-        if st.session_state.get("set"):
-            st.session_state["auth_cookie_pending"] = False
-            st.rerun()
-        st.session_state["auth_cookie_pending"] = True
-        st.info("Сохраняем вход…")
+with st.form("login", clear_on_submit=True):
+    email = st.text_input("Почта")
+    password = st.text_input("Пароль", type="password")
+    submitted = st.form_submit_button("Войти")
+
+if submitted:
+    if not email.strip() or not password:
+        st.error("Укажите почту и пароль.")
     else:
-        auth.logout(location="unrendered")
-        st.session_state["auth_cookie_pending"] = False
-        st.error("Учётная запись отключена.")
-elif st.session_state.get("authentication_status") is False:
-    st.error("Неверная почта или пароль.")
+        try:
+            session.login(email, password)
+        except session.ApiError as error:
+            st.error(str(error))
+        else:
+            st.rerun()

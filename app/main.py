@@ -1,55 +1,38 @@
 import streamlit as st
-from streamlit_authenticator.utilities.exceptions import LoginError
 
-from auth import AUTH_COOKIE_NAME, get_authenticator
+import session
 from navigation import available_pages
 
 st.set_page_config(page_title="Техсервис", layout="wide")
 
-auth = None
-if (
-    not st.session_state.get("authentication_status")
-    and not st.session_state.get("logout")
-    and AUTH_COOKIE_NAME in st.context.cookies
-):
-    auth, employees = get_authenticator()
+if st.session_state.get(session.CREDENTIALS_KEY):
     try:
-        # Проверяем cookie до выбора маршрута, без задержки формы входа.
-        if token := auth.cookie_controller.get_cookie():
-            auth.authentication_controller.login(token=token)
-    except LoginError:
-        # Страница входа покажет ошибку и удалит cookie удалённого сотрудника.
-        pass
+        # Профиль обновляется при каждом запуске: права и активность
+        # сотрудника всегда актуальны, недействительный вход сбрасывается.
+        session.refresh_employee()
+    except session.ApiError as error:
+        if error.status_code == 401:
+            session.logout()
+        else:
+            st.error(str(error))
+            st.stop()
 
-if not st.session_state.get("authentication_status") or st.session_state.get("auth_cookie_pending"):
+if not st.session_state.get(session.CREDENTIALS_KEY):
     st.session_state.pop("employee", None)
     st.navigation(
         [st.Page("pages/auth.py", title="Вход", default=True)],
         position="hidden",
     ).run()
+    if notice := st.session_state.pop("logout_notice", None):
+        st.success(notice)
     st.stop()
 
-if auth is None:
-    auth, employees = get_authenticator()
-employee = employees.get(st.session_state.get("username"))
-if not employee or not employee["is_active"]:
-    st.session_state.pop("employee", None)
-    auth.logout(location="unrendered")
-    st.navigation([st.Page("pages/auth.py", title="Вход", default=True)], position="hidden")
-    st.error("Учётная запись отключена или удалена.")
-    st.stop()
-
-st.session_state["employee"] = {
-    key: employee[key]
-    for key in ("employee_id", "full_name", "can_assign", "can_repair")
-}
+employee = st.session_state["employee"]
 st.sidebar.write(employee["full_name"])
-auth.logout("Выйти", location="sidebar")
-if not st.session_state.get("authentication_status"):
-    st.session_state.pop("employee", None)
-    st.navigation([st.Page("pages/auth.py", title="Вход", default=True)], position="hidden")
-    st.success("Вы вышли из системы.")
-    st.stop()
+if st.sidebar.button("Выйти"):
+    session.logout()
+    st.session_state["logout_notice"] = "Вы вышли из системы."
+    st.rerun()
 
 pages = [
     st.Page(page.path, title=page.title, default=page.default)
