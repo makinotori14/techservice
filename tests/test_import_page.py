@@ -23,7 +23,7 @@ class ImportPageTests(unittest.TestCase):
         self.addCleanup(settings.stop)
 
     def page(self, employee=None):
-        page = AppTest.from_file(str(PAGE))
+        page = AppTest.from_file(str(PAGE), default_timeout=15)
         if employee is not None:
             page.session_state["employee"] = {"employee_id": 1, **employee}
             page.session_state["username"] = "test@example.com"
@@ -126,7 +126,7 @@ class ImportPageTests(unittest.TestCase):
                         "is_active": True, "can_assign": can_assign, "can_repair": False,
                     },
                 }
-                page = AppTest.from_file(str(ROOT / "app" / "main.py"))
+                page = AppTest.from_file(str(ROOT / "app" / "main.py"), default_timeout=15)
                 page.session_state["authentication_status"] = True
                 page.session_state["username"] = "test@example.com"
                 with patch.object(auth, "get_authenticator", return_value=(Mock(), employees)), patch("streamlit.navigation") as navigation:

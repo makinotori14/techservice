@@ -49,8 +49,25 @@ cookie_key = "длинный-случайный-секрет"
 docker compose up --build
 ```
 
-При обычном запуске Compose сервис `setup` не выполняется. Интерфейс: <http://localhost:8501>
-(порт меняется через `APP_PORT`). Остановка — `docker compose down`; не добавляйте `-v`,
+При обычном запуске Compose сервис `setup` не выполняется. Запускаются PostgreSQL,
+`frontend` (Streamlit) и `backend` (FastAPI):
+
+- Интерфейс: <http://localhost:8501> (порт меняется через `APP_PORT`).
+- API: <http://localhost:8000>, Swagger UI: <http://localhost:8000/docs>
+  (порт меняется через `BACKEND_PORT`, по умолчанию `8000`).
+- Проверка работы API: <http://localhost:8000/health> — `{"status":"ok"}`;
+  доступность БД этот маршрут пока не проверяет.
+
+Backend реализует API заявок, ремонтов, оборудования, справочников, сотрудников,
+CSV-импорта и отчётов. Описание маршрутов и примеры — в [docs/api.md](docs/api.md).
+Streamlit пока продолжает обращаться к PostgreSQL напрямую.
+HTTP-клиент для постепенного подключения страниц уже подготовлен;
+структура и порядок перехода — в [docs/frontend.md](docs/frontend.md).
+В сети Compose API доступен по адресу `http://backend:8000`.
+Сервис `app` переименован в `frontend`; после обновления удалите старый контейнер
+без удаления данных: `docker compose up --build --remove-orphans`.
+
+Остановка — `docker compose down`; не добавляйте `-v`,
 если нужно сохранить данные БД.
 
 `POSTGRES_USER` / `POSTGRES_PASSWORD` — админ.
@@ -82,7 +99,7 @@ docker compose exec -T postgres sh -c 'psql -v ON_ERROR_STOP=1 -1 -U "$POSTGRES_
 
 ```bash
 docker compose run --rm setup python scripts/update_security.py
-docker compose restart app
+docker compose restart frontend backend
 ```
 
 Скрипт настраивает журналирование для `APP_DB_USER` в этой БД, оставляет запись
@@ -256,7 +273,8 @@ MATERIALIZED VIEW `mv_category_summary`: снимок обновляется к�
 ## Во время разработки
 
 Код `app/` подключён через volume: сохранение Python-файла вызывает rerun
-без пересборки контейнера.
+без пересборки контейнера. Код FastAPI находится в `backend/` и также подключён
+через volume; Uvicorn автоматически перезапускается при изменении Python-файлов.
 
 ## Проверка чистого запуска Compose
 
@@ -281,9 +299,10 @@ COMPOSE_PROJECT_NAME=techservice-verify-local-01 python scripts/verify_compose.p
 Тесты через `unittest` и `psycopg` проверяют жизненный цикл заявки, откат при
 конфликте, ограничения справочников и операции с оборудованием и сотрудниками.
 Права роли приложения, аудит и обновление сводки проверяет `tests/test_privileges.py`,
-миграцию структуры — `tests/test_migration.py`; полный набор — 74 теста.
+миграцию структуры — `tests/test_migration.py`. Проверки FastAPI описаны
+в [docs/api.md](docs/api.md#проверки).
 
-Установите зависимости из `requirements.txt` и подключитесь к отдельно
+Установите зависимости из `requirements-dev.txt` и подключитесь к отдельно
 подготовленной БД со схемой, функциями и триггерами. Укажите в `TEST_DATABASE_URL`
 подключение роли приложения этой БД. Для полного набора используйте отдельную
 БД с пустыми основными таблицами и сегментом `test` в имени, отделённым `_` или

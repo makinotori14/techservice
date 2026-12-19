@@ -123,17 +123,6 @@ def query_db(statement, params=(), *, dispatcher_only=False):
     return None
 
 
-def list_order(columns, id_column, ascending=False):
-    field, direction = st.columns(2)
-    label = field.selectbox("Сортировка", list(columns))
-    ascending = direction.checkbox("По возрастанию", value=ascending)
-    order = "ASC" if ascending else "DESC"
-    column = columns[label]
-    if column == id_column:
-        return f"{column} {order}"
-    return f"{column} {order}, {id_column} {order}"
-
-
 def query_page(statement, params, order_by, key):
     page_key = f"{key}_page"
     scope_key = f"{key}_scope"

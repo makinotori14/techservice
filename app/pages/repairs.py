@@ -1,6 +1,7 @@
 import streamlit as st
 
-from db import get_employee_requests, get_repair_works, list_order, query_db
+from db import get_employee_requests, get_repair_works, query_db
+from ui import list_order
 
 
 st.title("Мои ремонты")

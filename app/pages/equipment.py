@@ -1,6 +1,7 @@
 import streamlit as st
 
-from db import list_order, query_db, query_page
+from db import query_db, query_page
+from ui import list_order
 
 
 def equipment_form(type_names, room_names, current=None):

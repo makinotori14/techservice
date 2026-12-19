@@ -1,6 +1,7 @@
 import streamlit as st
 
-from db import PRIORITY_ORDER, REQUEST_DETAILS, list_order, query_db, query_page
+from db import PRIORITY_ORDER, REQUEST_DETAILS, query_db, query_page
+from ui import list_order
 
 
 st.title("Диспетчерская")

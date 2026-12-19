@@ -2,6 +2,7 @@ import streamlit as st
 from streamlit_authenticator.utilities.exceptions import LoginError
 
 from auth import AUTH_COOKIE_NAME, get_authenticator
+from navigation import available_pages
 
 st.set_page_config(page_title="Техсервис", layout="wide")
 
@@ -51,16 +52,7 @@ if not st.session_state.get("authentication_status"):
     st.stop()
 
 pages = [
-    st.Page("pages/home.py", title="Главная", default=True),
-    st.Page("pages/equipment.py", title="Оборудование"),
-    st.Page("pages/requests.py", title="Мои заявки"),
+    st.Page(page.path, title=page.title, default=page.default)
+    for page in available_pages(employee)
 ]
-if employee["can_assign"]:
-    pages.append(st.Page("pages/dispatch.py", title="Диспетчерская"))
-    pages.append(st.Page("pages/import_requests.py", title="Импорт заявок"))
-if employee["can_repair"]:
-    pages.append(st.Page("pages/repairs.py", title="Мои ремонты"))
-if employee["can_assign"]:
-    pages.append(st.Page("pages/references.py", title="Справочники"))
-pages.append(st.Page("pages/reports.py", title="Отчёты"))
 st.navigation(pages).run()

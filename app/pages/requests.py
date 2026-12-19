@@ -1,6 +1,7 @@
 import streamlit as st
 
-from db import PRIORITY_ORDER, get_employee_requests, get_repair_works, list_order, query_db
+from db import PRIORITY_ORDER, get_employee_requests, get_repair_works, query_db
+from ui import list_order
 
 
 def show_request_form(employee_id):

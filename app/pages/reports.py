@@ -2,7 +2,7 @@ from datetime import date
 
 import streamlit as st
 
-from db import PRIORITY_ORDER, list_order, query_db, query_page
+from db import PRIORITY_ORDER, query_db, query_page
 from reports_sql import (
     CATEGORY_OVER_THRESHOLD,
     CATEGORY_SUMMARY,
@@ -15,6 +15,7 @@ from reports_sql import (
     TECHNICIAN_RATING,
     WORKLOAD_PERIOD,
 )
+from ui import list_order
 
 STATUSES = ("NEW", "ASSIGNED", "IN_PROGRESS", "CLOSED", "CANCELLED")
 PRIORITIES = ("LOW", "MEDIUM", "HIGH")
