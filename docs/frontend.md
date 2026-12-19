@@ -5,6 +5,8 @@
 `frontend` в Compose не получает `POSTGRES_*` / `APP_DB_*` и зависит
 только от `backend`. Общий код с FastAPI — `app/reports_sql.py` и
 `app/request_import.py`: их импортирует backend, удалять нельзя.
+Код входит в общий Python-образ; после изменений нужен `docker compose up --build`.
+Во frontend подключён только файл `.streamlit/secrets.toml`, без исходников через volume.
 
 ## Структура
 
@@ -163,7 +165,7 @@ cookie_key = "сюда-сгенерированный-случайный-клю�
 ## Проверки
 
 ```bash
-python -m pip install -r requirements-dev.txt
+python -m pip install -r requirements.txt
 python -m unittest discover -s tests -p 'test_frontend*.py' -v
 python -m unittest discover -s tests -p test_import_page.py -v
 ```

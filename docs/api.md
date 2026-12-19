@@ -211,7 +211,7 @@ PUT заменяет все изменяемые поля, не является
 ## Проверки
 
 ```bash
-python -m pip install -r requirements-dev.txt
+python -m pip install -r requirements.txt
 python -m unittest discover -s tests -p 'test_backend*.py' -v
 ```
 
