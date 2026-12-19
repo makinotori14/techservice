@@ -1,8 +1,8 @@
-"""SQL-запросы отчётов страницы «Отчёты».
+"""SQL-запросы отчётов Q1–Q8.
 
 Только константы с параметризованными запросами, без зависимостей и побочных
-эффектов: страница reports.py импортирует их для db.query_db / db.query_page,
-автотесты могут выполнять те же запросы напрямую. Все параметры именованные
+эффектов: модуль общий для backend (backend/reports.py) и автотестов,
+которые могут выполнять те же запросы напрямую. Все параметры именованные
 (%(...)s), выполнение через psycopg.
 
 Нумерация Q1-Q8 соответствует чек-листу в docs/check_list.md.
@@ -10,7 +10,7 @@
 
 # Q1: карточки заявок через VIEW v_request_card: JOIN оборудования, места
 # установки, участников и результата. Фильтры, сортировка и SQL-пагинация
-# накладываются db.query_page поверх этого набора
+# накладываются backend.db.paginate поверх этого набора
 REQUEST_CARD = """
     SELECT request_id, status, priority, inventory_number, model_name,
            equipment_type, building, room_number, category, reporter,
@@ -108,11 +108,11 @@ TECHNICIAN_RATING = """
           AND r.created_at < %(date_to)s::date + 1
         GROUP BY e.employee_id, e.full_name
     )
-    SELECT full_name, assigned_cnt, closed_cnt, active_cnt, work_minutes, avg_close_hours,
+    SELECT employee_id, full_name, assigned_cnt, closed_cnt, active_cnt, work_minutes, avg_close_hours,
            RANK() OVER (ORDER BY closed_cnt DESC) AS rank_closed,
            DENSE_RANK() OVER (ORDER BY assigned_cnt DESC) AS rank_assigned
     FROM tech_load
-    ORDER BY closed_cnt DESC, work_minutes DESC, full_name
+    ORDER BY closed_cnt DESC, work_minutes DESC, full_name, employee_id
 """
 
 # Q7: поток заявок и очередь на конец каждого месячного интервала.

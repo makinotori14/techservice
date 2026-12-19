@@ -1,18 +1,23 @@
 import streamlit as st
 
-from db import get_employee_requests, get_repair_works, list_order, query_db
+import session
+from ui import api_list, select_sort, works_rows
 
 
 st.title("Мои ремонты")
 if notice := st.session_state.pop("repair_notice", None):
     st.success(notice)
 
-employee_id = st.session_state["employee"]["employee_id"]
 status = st.selectbox(
     "Статус", ("ASSIGNED", "IN_PROGRESS", "CLOSED"), index=None, placeholder="Все статусы"
 )
-order_by = list_order({"Дата регистрации": "created_at", "Номер заявки": "request_id"}, "request_id")
-requests = get_employee_requests(employee_id, "TECHNICIAN", status, order_by, "repairs_list")
+sort_by, direction = select_sort(
+    {"Дата регистрации": "created_at", "Номер заявки": "request_id"}
+)
+params = {"status": status, "sort_by": sort_by, "direction": direction}
+
+with session.api_client() as api:
+    requests = api_list(api, "/repairs", params, "repairs_list")
 if not requests:
     st.info("Ремонты по выбранным условиям не найдены.")
     st.stop()
@@ -43,10 +48,11 @@ st.text(f"Категория: {request['category']}\nПриоритет: {reques
 st.text(request["description"])
 
 st.subheader("Выполненные работы")
-works = get_repair_works(request_id)
+with session.api_client() as api:
+    works = api_list(api, f"/requests/{request_id}/works", {}, "repairs_works")
 if works:
-    st.dataframe(works, hide_index=True)
-elif works == []:
+    st.dataframe(works_rows(works), hide_index=True)
+else:
     st.info("Выполненных работ пока нет.")
 
 if request["outcome"]:
@@ -68,10 +74,12 @@ if request["status"] in ("ASSIGNED", "IN_PROGRESS"):
         if kind not in kinds or not description or duration is None or duration <= 0:
             st.error("Укажите вид работы, описание и положительную длительность.")
         else:
-            work = query_db(
-                "SELECT public.add_repair_work(%s, %s, %s, %s, %s) AS work_id",
-                (request_id, employee_id, kind, description, duration),
-            )
+            with session.api_client() as api:
+                work = session.call(lambda: api.post(f"/requests/{request_id}/works", json={
+                    "work_kind": kind,
+                    "description": description,
+                    "duration_minutes": int(duration),
+                }))
             if work:
                 st.session_state["repair_notice"] = "Работа добавлена."
                 st.rerun()
@@ -88,10 +96,11 @@ if request["status"] == "IN_PROGRESS":
         if outcome not in outcomes or not conclusion:
             st.error("Выберите итог и заполните заключение.")
         else:
-            closed = query_db(
-                "SELECT public.complete_request(%s, %s, %s, %s) AS request_id",
-                (request_id, employee_id, outcome, conclusion),
-            )
+            with session.api_client() as api:
+                closed = session.call(lambda: api.post(f"/requests/{request_id}/complete", json={
+                    "outcome": outcome,
+                    "conclusion": conclusion,
+                }))
             if closed:
                 st.session_state["repair_notice"] = f"Заявка №{request_id} закрыта."
                 st.rerun()

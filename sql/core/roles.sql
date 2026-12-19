@@ -5,6 +5,9 @@ REVOKE CREATE ON SCHEMA public FROM PUBLIC;
 REVOKE ALL PRIVILEGES ON SCHEMA public FROM {app_role};
 GRANT USAGE ON SCHEMA public TO {app_role};
 
+REVOKE ALL PRIVILEGES ON TABLE public.auth_sessions FROM {app_role};
+GRANT SELECT, INSERT, DELETE ON TABLE public.auth_sessions TO {app_role};
+
 REVOKE ALL PRIVILEGES ON TABLE
     public.departments, public.employees, public.rooms,
     public.equipment_types, public.equipment, public.fault_categories,

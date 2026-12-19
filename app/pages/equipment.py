@@ -1,72 +1,58 @@
 import streamlit as st
 
-from db import list_order, query_db, query_page
+import session
+from ui import api_choice, api_list, select_sort
 
 
-def equipment_form(type_names, room_names, current=None):
+def equipment_form(api, current=None):
     form_key = f"equipment_edit_{current['equipment_id']}" if current else "equipment_create"
     current = current or {}
-    type_id = current.get("equipment_type_id")
-    room_id = current.get("room_id")
+    type_id = api_choice(
+        api, "/references/equipment-types", "Вид", f"{form_key}_type",
+        current_id=current.get("equipment_type_id"),
+        current={"id": current.get("equipment_type_id"), "name": current.get("equipment_type")},
+    )
+    room_id = api_choice(
+        api, "/references/rooms", "Кабинет", f"{form_key}_room", id_field="room_id",
+        format_func=lambda row: f"{row['building']}, каб. {row['room_number']}",
+        current_id=current.get("room_id"), current=current or None,
+    )
     with st.form(form_key, clear_on_submit=not current):
         inventory = st.text_input(
             "Инвентарный номер", current.get("inventory_number", ""), max_chars=60
         ).strip()
         model = st.text_input("Модель", current.get("model_name", ""), max_chars=180).strip()
-        type_id = st.selectbox(
-            "Вид", type_names, format_func=type_names.get,
-            index=list(type_names).index(type_id) if type_id in type_names else None,
-        )
-        room_id = st.selectbox(
-            "Кабинет", room_names, format_func=room_names.get,
-            index=list(room_names).index(room_id) if room_id in room_names else None,
-        )
         active = st.checkbox("Оборудование активно", value=current.get("is_active", True))
         submitted = st.form_submit_button("Сохранить оборудование" if current else "Добавить оборудование")
 
     if not submitted:
         return
-    if not inventory or not model or type_id not in type_names or room_id not in room_names:
+    if not inventory or not model or type_id is None or room_id is None:
         st.error("Укажите инвентарный номер, модель, вид оборудования и кабинет.")
         return
 
-    values = (inventory, model, type_id, room_id, active)
+    body = {
+        "inventory_number": inventory,
+        "model_name": model,
+        "equipment_type_id": type_id,
+        "room_id": room_id,
+        "is_active": active,
+    }
     if current:
-        saved = query_db(
-            """
-            UPDATE equipment SET inventory_number = %s, model_name = %s,
-                                 equipment_type_id = %s, room_id = %s, is_active = %s
-            WHERE equipment_id = %s RETURNING equipment_id
-            """,
-            (*values, current["equipment_id"]), dispatcher_only=True,
+        saved = session.call(
+            lambda: api.put(f"/equipment/{current['equipment_id']}", json=body)
         )
     else:
-        saved = query_db(
-            """
-            INSERT INTO equipment (inventory_number, model_name, equipment_type_id, room_id, is_active)
-            VALUES (%s, %s, %s, %s, %s) RETURNING equipment_id
-            """,
-            values, dispatcher_only=True,
-        )
+        saved = session.call(lambda: api.post("/equipment", json=body))
 
     if saved:
         st.session_state["equipment_notice"] = "Оборудование сохранено."
         st.rerun()
-    if saved == []:
-        st.error("Оборудование больше не существует. Обновите каталог.")
 
 
-def manage_equipment(type_names, equipment):
-    rooms = query_db("SELECT room_id, building, room_number FROM rooms ORDER BY building, room_number")
-    if rooms is None:
-        return
-    if not rooms or not type_names:
-        st.info("Для управления оборудованием добавьте виды и кабинеты в справочниках.")
-        return
-
-    room_names = {row["room_id"]: f"{row['building']}, каб. {row['room_number']}" for row in rooms}
+def manage_equipment(api, equipment):
     with st.expander("Новое оборудование"):
-        equipment_form(type_names, room_names)
+        equipment_form(api)
 
     if not equipment:
         return
@@ -76,15 +62,9 @@ def manage_equipment(type_names, equipment):
         format_func=items.get, key="equipment_list_selection",
     )
     if equipment_id in items:
-        selected = query_db(
-            """
-            SELECT equipment_id, inventory_number, model_name, equipment_type_id, room_id, is_active
-            FROM equipment WHERE equipment_id = %s
-            """,
-            (equipment_id,),
-        )
+        selected = session.call(lambda: api.get(f"/equipment/{equipment_id}"))
         if selected:
-            equipment_form(type_names, room_names, selected[0])
+            equipment_form(api, selected)
         elif selected == []:
             st.info("Оборудование больше не существует. Обновите каталог.")
 
@@ -94,46 +74,34 @@ st.page_link("pages/requests.py", label="Подать заявку на ремо
 if notice := st.session_state.pop("equipment_notice", None):
     st.success(notice)
 
-types = query_db("SELECT equipment_type_id, name FROM equipment_types ORDER BY name")
-if types is None:
-    st.stop()
-type_names = {row["equipment_type_id"]: row["name"] for row in types}
+with session.api_client() as api, st.expander("Фильтр по виду оборудования"):
+    equipment_type = api_choice(api, "/references/equipment-types", "Вид оборудования", "equipment_type_filter")
 active_choices = {"Активно": True, "Неактивно": False}
 
-search_column, type_column, active_column = st.columns(3)
+search_column, active_column = st.columns(2)
 search = search_column.text_input("Инвентарный номер или модель").strip()
-equipment_type = type_column.selectbox(
-    "Вид оборудования", type_names, index=None, placeholder="Все виды", format_func=type_names.get
-)
 activity = active_column.selectbox("Активность", active_choices, index=None, placeholder="Все состояния")
-order_by = list_order(
+sort_by, direction = select_sort(
     {"Инвентарный номер": "inventory_number", "ID оборудования": "equipment_id"},
-    "equipment_id",
     ascending=True,
 )
+params = {
+    "search": search,
+    "equipment_type_id": equipment_type,
+    "is_active": active_choices.get(activity),
+    "sort_by": sort_by,
+    "direction": direction,
+}
 
-equipment = query_page(
-    """
-    SELECT e.equipment_id, e.inventory_number, e.model_name, t.name AS equipment_type,
-           room.building, room.room_number,
-           CASE WHEN e.is_active THEN 'Активно' ELSE 'Неактивно' END AS activity
-    FROM equipment e
-    JOIN equipment_types t ON t.equipment_type_id = e.equipment_type_id
-    JOIN rooms room ON room.room_id = e.room_id
-    WHERE (%(type)s::bigint IS NULL OR e.equipment_type_id = %(type)s)
-      AND (%(active)s::boolean IS NULL OR e.is_active = %(active)s)
-      AND (
-          strpos(lower(e.inventory_number), lower(%(search)s)) > 0
-          OR strpos(lower(e.model_name), lower(%(search)s)) > 0
-      )
-    """,
-    {"type": equipment_type, "active": active_choices.get(activity), "search": search},
-    order_by,
-    "equipment_list",
-)
+with session.api_client() as api:
+    equipment = api_list(api, "/equipment", params, "equipment_list")
 if equipment:
+    rows = [
+        dict(row, activity="Активно" if row["is_active"] else "Неактивно")
+        for row in equipment
+    ]
     st.dataframe(
-        equipment,
+        rows,
         column_config={
             "equipment_id": "ID",
             "inventory_number": "Инвентарный номер",
@@ -151,4 +119,5 @@ else:
 
 if st.session_state.get("employee", {}).get("can_assign"):
     st.subheader("Управление оборудованием")
-    manage_equipment(type_names, equipment)
+    with session.api_client() as api:
+        manage_equipment(api, equipment)

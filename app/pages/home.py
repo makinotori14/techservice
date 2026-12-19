@@ -1,7 +1,6 @@
 import streamlit as st
-from sqlalchemy.exc import SQLAlchemyError
 
-from db import get_connection
+import session
 
 st.title("Техсервис")
 employee = st.session_state["employee"]
@@ -22,11 +21,11 @@ if employee["can_repair"]:
     st.write("Вы можете добавлять работы и завершать назначенные вам ремонты.")
     st.page_link("pages/repairs.py", label="Мои ремонты")
 
-st.subheader("Подключение к базе данных")
+st.subheader("Подключение к API")
 try:
-    conn = get_connection()
-    conn.query("SELECT 1;", ttl=0)
-except (KeyError, ValueError, SQLAlchemyError):
-    st.error("Не удалось подключиться к PostgreSQL. Проверьте .env и запуск базы данных.")
+    with session.api_client() as api:
+        api.get("/health/db")
+except session.ApiError as error:
+    session.report_error(error)
 else:
-    st.success("Подключение к PostgreSQL установлено.")
+    st.success("Backend доступен, PostgreSQL отвечает.")

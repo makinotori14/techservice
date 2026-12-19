@@ -228,8 +228,8 @@ def main():
                  "run", "--rm", "--build", "setup", "python", "scripts/demo.py")
     counters_step("Счётчики демо-набора и миграционных индексов")
 
-    compose_step("Запуск приложения: docker compose up -d --build app",
-                 "up", "-d", "--build", "app")
+    compose_step("Запуск интерфейса: docker compose up -d --build frontend",
+                 "up", "-d", "--build", "frontend")
     health_step("Здоровье приложения /_stcore/health")
 
     base = counter_values()
