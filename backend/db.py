@@ -37,16 +37,22 @@ def required(row):
     return row
 
 
-def paginate(conn, statement, params, pagination, order_by):
+def pagination_queries(statement, params, pagination, order_by):
     source = sql.SQL(statement) if isinstance(statement, str) else statement
-    total = conn.execute(
-        sql.SQL("SELECT count(*) AS total FROM ({}) AS source").format(source), params,
-    ).fetchone()["total"]
-    items = conn.execute(
-        sql.SQL("SELECT * FROM ({}) AS source ORDER BY {} LIMIT %(page_limit)s OFFSET %(page_offset)s")
-        .format(source, sql.SQL(order_by)),
-        dict(params, page_limit=pagination.page_size, page_offset=(pagination.page - 1) * pagination.page_size),
-    ).fetchall()
+    return {
+        "count": (sql.SQL("SELECT count(*) AS total FROM ({}) AS source").format(source), params),
+        "page": (
+            sql.SQL("SELECT * FROM ({}) AS source ORDER BY {} LIMIT %(page_limit)s OFFSET %(page_offset)s")
+            .format(source, sql.SQL(order_by)),
+            dict(params, page_limit=pagination.page_size, page_offset=(pagination.page - 1) * pagination.page_size),
+        ),
+    }
+
+
+def paginate(conn, statement, params, pagination, order_by):
+    queries = pagination_queries(statement, params, pagination, order_by)
+    total = conn.execute(*queries["count"]).fetchone()["total"]
+    items = conn.execute(*queries["page"]).fetchall()
     return {"items": items, "total": total, "page": pagination.page, "page_size": pagination.page_size}
 
 

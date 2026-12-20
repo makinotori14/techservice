@@ -19,6 +19,8 @@ FILTERS = """
     AND (%(date_from)s::date IS NULL OR created_at >= %(date_from)s::date)
     AND (%(date_to)s::date IS NULL OR created_at < %(date_to)s::date + 1)
 """
+QUEUE_SQL = "SELECT * FROM v_request_card WHERE status IN ('NEW', 'ASSIGNED', 'IN_PROGRESS')" + FILTERS
+REPAIRS_SQL = "SELECT * FROM v_request_card WHERE technician_id = %(employee_id)s" + FILTERS
 
 
 def request_order(filters):
@@ -31,15 +33,15 @@ def request_list(db, employee, filters, scope):
     if scope == "all":
         if not employee.can_assign:
             raise HTTPException(403, "Общая очередь доступна только диспетчеру.")
-        condition = "TRUE"
+        statement = "SELECT * FROM v_request_card WHERE TRUE" + FILTERS
     elif scope == "repairs":
         if not employee.can_repair:
             raise HTTPException(403, "Ремонты доступны только технику.")
-        condition = "technician_id = %(employee_id)s"
+        statement = REPAIRS_SQL
     else:
-        condition = "reporter_id = %(employee_id)s"
+        statement = "SELECT * FROM v_request_card WHERE reporter_id = %(employee_id)s" + FILTERS
     return paginate(
-        db, f"SELECT * FROM v_request_card WHERE {condition}" + FILTERS,
+        db, statement,
         dict(filters.model_dump(), employee_id=employee.employee_id), filters, request_order(filters),
     )
 
@@ -137,7 +139,7 @@ def list_repairs(db: Db, employee: Technician, filters: Annotated[RequestFilters
 @router.get("/dispatch/queue", response_model=Page[RequestCard], tags=["Диспетчерская"])
 def dispatch_queue(db: Db, employee: Dispatcher, filters: Annotated[RequestFilters, Query()]):
     return paginate(
-        db, "SELECT * FROM v_request_card WHERE status IN ('NEW', 'ASSIGNED', 'IN_PROGRESS')" + FILTERS,
+        db, QUEUE_SQL,
         filters.model_dump(), filters, request_order(filters),
     )
 

@@ -13,6 +13,7 @@ from backend.schemas import Id, Page, Pagination, ParticipantRole, Period, Perso
 
 router = APIRouter(prefix="/reports", tags=["Отчёты"], dependencies=[Depends(current_employee)])
 Rows = Page[dict[str, Any]]
+WORKLOAD_ORDER = "total_minutes DESC, request_id"
 
 
 class EmployeeRequestsFilters(Pagination):
@@ -77,7 +78,7 @@ def equipment(db: Db, filters: Annotated[EquipmentReportFilters, Query()]):
 
 @router.get("/workload", response_model=Rows)
 def workload(db: Db, filters: Annotated[Period, Query()]):
-    return paginate(db, reports_sql.WORKLOAD_PERIOD, filters.model_dump(), filters, "total_minutes DESC, request_id")
+    return paginate(db, reports_sql.WORKLOAD_PERIOD, filters.model_dump(), filters, WORKLOAD_ORDER)
 
 
 @router.get("/technicians", response_model=Rows)
