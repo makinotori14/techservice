@@ -3,6 +3,7 @@ from fastapi import APIRouter, Depends, FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
+from app.request_import import ImportFileError, ImportPermissionError
 from backend import auth, catalog, imports, reports, requests
 from backend.db import Db, database_error
 
@@ -24,6 +25,13 @@ async def handle_validation_error(request: Request, error: RequestValidationErro
     # Стандартный ответ включает input, в котором может оказаться пароль сотрудника.
     details = [{key: item[key] for key in ("loc", "msg", "type")} for item in error.errors()]
     return JSONResponse(status_code=422, content={"detail": details})
+
+
+@app.exception_handler(ImportFileError)
+@app.exception_handler(ImportPermissionError)
+async def handle_import_error(request: Request, error: ImportFileError | ImportPermissionError):
+    status = 403 if isinstance(error, ImportPermissionError) else 422
+    return JSONResponse(status_code=status, content={"detail": str(error)})
 
 
 @app.get("/health")

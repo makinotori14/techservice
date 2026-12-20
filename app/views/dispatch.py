@@ -82,17 +82,8 @@ with session.api_client() as api:
         api, "/dispatch/technicians", "Техник", f"dispatch_technician_{request_id}", id_field="employee_id",
         format_func=lambda row: f"{row['full_name']} · {row['email']}",
     )
-with st.form(f"assign_request_{request_id}"):
-    submitted = st.form_submit_button("Назначить техника")
-
-if submitted:
-    if technician_id is None:
-        st.error("Выберите активного техника.")
-    else:
-        with session.api_client() as api:
-            assigned = session.call(lambda: api.post(f"/requests/{request_id}/assign", json={
-                "technician_id": technician_id,
-            }))
-        if assigned:
-            st.session_state["dispatch_notice"] = f"Техник назначен на заявку №{request_id}."
-            st.rerun()
+if st.button("Назначить техника", disabled=technician_id is None):
+    with session.api_client() as api:
+        api.post(f"/requests/{request_id}/assign", json={"technician_id": technician_id})
+    st.session_state["dispatch_notice"] = f"Техник назначен на заявку №{request_id}."
+    st.rerun()

@@ -4,14 +4,9 @@ import session
 from ui import api_choice, api_list
 
 
-def save_change(action, message):
-    try:
-        action()
-    except session.ApiError as error:
-        session.report_error(error)
-    else:
-        st.session_state["reference_notice"] = message
-        st.rerun()
+def show_notice(message):
+    st.session_state["reference_notice"] = message
+    st.rerun()
 
 
 def name_form(key, label, action, max_chars, current=""):
@@ -45,7 +40,8 @@ def show_named_reference(
             st.info("Справочник пока пуст.")
 
         if name := name_form(f"{form_key}_add", f"Название {name_label}", f"Добавить {action_name}", max_chars):
-            save_change(lambda: api.post(path, json={"name": name}), added_message)
+            api.post(path, json={"name": name})
+            show_notice(added_message)
 
         current = names.get(record_id)
         if current is None:
@@ -55,9 +51,11 @@ def show_named_reference(
             f"{form_key}_edit_{record_id}", f"Новое название {name_label}",
             f"Сохранить {action_name}", max_chars, current,
         ):
-            save_change(lambda: api.put(record_path, json={"name": name}), saved_message)
+            api.put(record_path, json={"name": name})
+            show_notice(saved_message)
         if st.button(f"Удалить {action_name}"):
-            save_change(lambda: api.delete(record_path), deleted_message)
+            api.delete(record_path)
+            show_notice(deleted_message)
 
 
 def room_form(key, action, current=None):
@@ -86,10 +84,8 @@ def show_rooms():
             st.info("Справочник пока пуст.")
 
         if location := room_form("room_add", "Добавить кабинет"):
-            save_change(
-                lambda: api.post("/references/rooms", json={"building": location[0], "room_number": location[1]}),
-                "Кабинет добавлен.",
-            )
+            api.post("/references/rooms", json={"building": location[0], "room_number": location[1]})
+            show_notice("Кабинет добавлен.")
         if not records:
             return
 
@@ -99,15 +95,14 @@ def show_rooms():
         if room_id not in rooms:
             return
         if location := room_form(f"room_edit_{room_id}", "Сохранить кабинет", rooms[room_id]):
-            save_change(
-                lambda: api.put(
-                    f"/references/rooms/{room_id}",
-                    json={"building": location[0], "room_number": location[1]},
-                ),
-                "Кабинет сохранён.",
+            api.put(
+                f"/references/rooms/{room_id}",
+                json={"building": location[0], "room_number": location[1]},
             )
+            show_notice("Кабинет сохранён.")
         if st.button("Удалить кабинет"):
-            save_change(lambda: api.delete(f"/references/rooms/{room_id}"), "Кабинет удалён.")
+            api.delete(f"/references/rooms/{room_id}")
+            show_notice("Кабинет удалён.")
 
 
 def valid_password(password):
@@ -153,17 +148,13 @@ def employee_form(api, current=None):
         "is_active": is_active,
     }
     if current:
-        save_change(
-            lambda: api.put(f"/employees/{current['employee_id']}", json=profile),
-            "Сотрудник сохранён.",
-        )
+        api.put(f"/employees/{current['employee_id']}", json=profile)
+        show_notice("Сотрудник сохранён.")
     elif not email:
         st.error("Укажите почту сотрудника.")
     elif valid_password(password):
-        save_change(
-            lambda: api.post("/employees", json=dict(profile, email=email, password=password)),
-            "Сотрудник добавлен.",
-        )
+        api.post("/employees", json=dict(profile, email=email, password=password))
+        show_notice("Сотрудник добавлен.")
 
 
 def show_employees():
@@ -171,14 +162,10 @@ def show_employees():
         search = st.text_input("ФИО или почта", key="employees_search").strip()
         employees = api_list(api, "/employees", {"search": search}, "employees_list")
         # Это только проверка наличия подразделений, не ограничение вариантов выбора.
-        probe = session.call(lambda: api.get_page("/references/departments", page=1, page_size=1))
-        if probe is None:
-            return
+        probe = api.get_page("/references/departments", page=1, page_size=1)
         departments = {row["id"]: row["name"] for row in probe.items}
         for department_id in {row["department_id"] for row in employees} - departments.keys():
-            record = session.call(lambda value=department_id: api.get(f"/references/departments/{value}"))
-            if record is None:
-                return
+            record = api.get(f"/references/departments/{department_id}")
             departments[department_id] = record["name"]
 
         if employees:
@@ -214,10 +201,8 @@ def show_employees():
             password = st.text_input("Новый пароль", type="password")
             submitted = st.form_submit_button("Установить новый пароль")
         if submitted and valid_password(password):
-            save_change(
-                lambda: api.put(f"/employees/{employee_id}/password", json={"password": password}),
-                "Пароль сотрудника обновлён.",
-            )
+            api.put(f"/employees/{employee_id}/password", json={"password": password})
+            show_notice("Пароль сотрудника обновлён.")
 
 
 if not st.session_state.get("employee", {}).get("can_assign"):
@@ -225,9 +210,8 @@ if not st.session_state.get("employee", {}).get("can_assign"):
     st.stop()
 
 st.title("Справочники")
-notice_slot = st.empty()
 if notice := st.session_state.pop("reference_notice", None):
-    notice_slot.success(notice)
+    st.success(notice)
 
 departments, rooms, types, categories, employees = st.tabs(
     ["Подразделения", "Кабинеты", "Виды оборудования", "Категории неисправностей", "Сотрудники"],

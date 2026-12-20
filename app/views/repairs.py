@@ -71,18 +71,17 @@ if request["status"] in ("ASSIGNED", "IN_PROGRESS"):
         add_work = st.form_submit_button("Добавить работу")
 
     if add_work:
-        if kind not in kinds or not description or duration is None or duration <= 0:
+        if not description:
             st.error("Укажите вид работы, описание и положительную длительность.")
         else:
             with session.api_client() as api:
-                work = session.call(lambda: api.post(f"/requests/{request_id}/works", json={
+                api.post(f"/requests/{request_id}/works", json={
                     "work_kind": kind,
                     "description": description,
                     "duration_minutes": int(duration),
-                }))
-            if work:
-                st.session_state["repair_notice"] = "Работа добавлена."
-                st.rerun()
+                })
+            st.session_state["repair_notice"] = "Работа добавлена."
+            st.rerun()
 
 if request["status"] == "IN_PROGRESS":
     st.subheader("Завершить ремонт")
@@ -93,14 +92,13 @@ if request["status"] == "IN_PROGRESS":
         complete = st.form_submit_button("Завершить заявку")
 
     if complete:
-        if outcome not in outcomes or not conclusion:
+        if outcome is None or not conclusion:
             st.error("Выберите итог и заполните заключение.")
         else:
             with session.api_client() as api:
-                closed = session.call(lambda: api.post(f"/requests/{request_id}/complete", json={
+                api.post(f"/requests/{request_id}/complete", json={
                     "outcome": outcome,
                     "conclusion": conclusion,
-                }))
-            if closed:
-                st.session_state["repair_notice"] = f"Заявка №{request_id} закрыта."
-                st.rerun()
+                })
+            st.session_state["repair_notice"] = f"Заявка №{request_id} закрыта."
+            st.rerun()

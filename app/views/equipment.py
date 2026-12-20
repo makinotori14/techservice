@@ -39,15 +39,12 @@ def equipment_form(api, current=None):
         "is_active": active,
     }
     if current:
-        saved = session.call(
-            lambda: api.put(f"/equipment/{current['equipment_id']}", json=body)
-        )
+        api.put(f"/equipment/{current['equipment_id']}", json=body)
     else:
-        saved = session.call(lambda: api.post("/equipment", json=body))
+        api.post("/equipment", json=body)
 
-    if saved:
-        st.session_state["equipment_notice"] = "Оборудование сохранено."
-        st.rerun()
+    st.session_state["equipment_notice"] = "Оборудование сохранено."
+    st.rerun()
 
 
 def manage_equipment(api, equipment):
@@ -62,15 +59,12 @@ def manage_equipment(api, equipment):
         format_func=items.get, key="equipment_list_selection",
     )
     if equipment_id in items:
-        selected = session.call(lambda: api.get(f"/equipment/{equipment_id}"))
-        if selected:
-            equipment_form(api, selected)
-        elif selected == []:
-            st.info("Оборудование больше не существует. Обновите каталог.")
+        selected = api.get(f"/equipment/{equipment_id}")
+        equipment_form(api, selected)
 
 
 st.title("Оборудование")
-st.page_link("pages/requests.py", label="Подать заявку на ремонт")
+st.page_link("views/requests.py", label="Подать заявку на ремонт")
 if notice := st.session_state.pop("equipment_notice", None):
     st.success(notice)
 

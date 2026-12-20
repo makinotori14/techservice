@@ -3,7 +3,7 @@ import base64
 import hashlib
 from datetime import datetime, timezone
 import unittest
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
 import bcrypt
 import psycopg
@@ -268,6 +268,16 @@ class BackendTests(unittest.TestCase):
         response = self.client.get("/equipment")
         self.assertEqual(response.status_code, 503)
         self.assertNotIn("sensitive", response.text)
+
+    def test_missing_database_configuration_fails_before_connecting(self):
+        with (
+            patch("backend.db.load_dotenv"),
+            patch.dict("os.environ", {}, clear=True),
+            patch("backend.db.psycopg.connect") as connect,
+        ):
+            with self.assertRaises(KeyError):
+                next(get_db())
+            connect.assert_not_called()
 
     def csv(self):
         return b"inventory_number;category;reporter_email;description;priority\nTEST-1;Fault;person@test.example;Broken;\n"

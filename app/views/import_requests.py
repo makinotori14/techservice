@@ -35,9 +35,7 @@ st.caption("CSV в UTF-8, разделитель — точка с запято�
 st.caption("Пустой приоритет использует DEFAULT столбца БД. Сотрудники, оборудование и категории должны уже существовать.")
 
 with session.api_client() as api:
-    template = session.call(lambda: api.download("/imports/requests/template"))
-if template is None:
-    st.stop()
+    template = api.download("/imports/requests/template")
 st.download_button(
     "Скачать шаблон",
     data=template,

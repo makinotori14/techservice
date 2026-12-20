@@ -1,9 +1,9 @@
 import streamlit as st
 
 if __package__:
-    from .api_client import ApiError, ApiPage
+    from .api_client import ApiPage
 else:
-    from api_client import ApiError, ApiPage
+    from api_client import ApiPage
 
 
 def select_sort(columns, ascending=False):
@@ -34,14 +34,10 @@ def paginated_rows(fetch, key, scope):
         st.session_state[page_state] = 1
         st.session_state.pop(f"{key}_selection", None)
 
-    try:
-        result = fetch(st.session_state.get(page_state, 1), page_size)
-        if result.page > result.total_pages:
-            st.session_state.pop(f"{key}_selection", None)
-            result = fetch(result.total_pages, page_size)
-    except ApiError as error:
-        st.error(str(error))
-        st.stop()
+    result = fetch(st.session_state.get(page_state, 1), page_size)
+    if result.page > result.total_pages:
+        st.session_state.pop(f"{key}_selection", None)
+        result = fetch(result.total_pages, page_size)
 
     if not result.total:
         st.session_state[page_state] = 1
@@ -99,11 +95,7 @@ def api_choice(client, path, label, key, *, id_field="id", format_func=None,
     if current_id is not None and current_id not in records:
         # Отдельный GET нужен только для исходного значения, не для всего справочника.
         if current is None:
-            try:
-                current = client.get(f"{path}/{current_id}")
-            except ApiError as error:
-                st.error(str(error))
-                st.stop()
+            current = client.get(f"{path}/{current_id}")
         records[current_id] = current
     labels = {
         value: format_func(row) if format_func else row["name"]

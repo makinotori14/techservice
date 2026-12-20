@@ -103,10 +103,23 @@ class SessionTests(unittest.TestCase):
     def test_logout_clears_session(self):
         with patch("session.ApiClient", FakeAuthClient):
             session.login("person@test.example", "пароль")
-        with patch("session.get_client", return_value=FakeAuthClient()):
+        with patch("session.api_client", return_value=FakeAuthClient()):
             session.logout()
         self.assertNotIn(session.CREDENTIALS_KEY, session.st.session_state)
         self.assertNotIn(session.EMPLOYEE_KEY, session.st.session_state)
+
+    def test_failed_server_logout_still_clears_local_session(self):
+        with patch("session.ApiClient", FakeAuthClient):
+            session.login("person@test.example", "пароль")
+        client = FakeAuthClient()
+        with (
+            patch("session.api_client", return_value=client),
+            patch.object(client, "post", side_effect=ApiError("Backend недоступен.", status_code=503)),
+        ):
+            session.logout()
+        self.assertNotIn(session.CREDENTIALS_KEY, session.st.session_state)
+        self.assertNotIn(session.EMPLOYEE_KEY, session.st.session_state)
+        self.assertIn("Серверный выход не подтверждён", session.st.session_state["logout_warning"])
 
     def test_revoked_cookie_cannot_authenticate_offline(self):
         self.auth.cookie_controller.get_cookie.return_value = {"username": "a" * 64}

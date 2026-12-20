@@ -5,7 +5,7 @@ from fastapi import APIRouter, HTTPException, Query, UploadFile
 from fastapi.responses import FileResponse
 
 from app.request_import import (
-    ImportFileError, ImportPermissionError, MAX_FILE_BYTES, import_requests, parse_csv,
+    MAX_FILE_BYTES, import_requests, parse_csv,
 )
 from backend.auth import Dispatcher
 from backend.db import Db
@@ -17,11 +17,10 @@ TEMPLATE = Path(__file__).resolve().parent.parent / "data" / "requests_example.c
 
 
 def read_csv(file):
-    try:
-        return parse_csv(file.file.read(MAX_FILE_BYTES + 1))
-    except ImportFileError as error:
-        status = 413 if file.size and file.size > MAX_FILE_BYTES else 422
-        raise HTTPException(status, str(error)) from None
+    content = file.file.read(MAX_FILE_BYTES + 1)
+    if len(content) > MAX_FILE_BYTES:
+        raise HTTPException(413, "Размер файла превышает 5 МБ.")
+    return parse_csv(content)
 
 
 @router.get("/template", response_class=FileResponse)
@@ -42,10 +41,5 @@ def preview_import(file: UploadFile, employee: Dispatcher, pagination: Annotated
 @router.post("", response_model=ImportResult)
 def run_import(file: UploadFile, db: Db, employee: Dispatcher):
     rows = read_csv(file)
-    try:
-        # Импорт повторно проверяет и блокирует диспетчера в текущей транзакции.
-        return import_requests(db, rows, employee.employee_id, employee.email)
-    except ImportPermissionError as error:
-        raise HTTPException(403, str(error)) from None
-    except ImportFileError as error:
-        raise HTTPException(422, str(error)) from None
+    # Импорт повторно проверяет и блокирует диспетчера в текущей транзакции.
+    return import_requests(db, rows, employee.employee_id, employee.email)

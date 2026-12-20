@@ -15,18 +15,13 @@ logger = logging.getLogger(__name__)
 
 def get_db():
     load_dotenv(Path(__file__).resolve().parent.parent / ".env")
-    try:
-        settings = {
-            "host": os.getenv("POSTGRES_HOST", "localhost"),
-            "port": int(os.getenv("POSTGRES_PORT", "5432")),
-            "dbname": os.environ["POSTGRES_DB"],
-            "user": os.environ["APP_DB_USER"],
-            "password": os.environ["APP_DB_PASSWORD"],
-        }
-    except (KeyError, ValueError):
-        raise HTTPException(503, "Не настроено подключение к PostgreSQL.") from None
     with psycopg.connect(
-        **settings, row_factory=dict_row, connect_timeout=5,
+        host=os.getenv("POSTGRES_HOST", "localhost"),
+        port=int(os.getenv("POSTGRES_PORT", "5432")),
+        dbname=os.environ["POSTGRES_DB"],
+        user=os.environ["APP_DB_USER"],
+        password=os.environ["APP_DB_PASSWORD"],
+        row_factory=dict_row, connect_timeout=5,
         options="-c statement_timeout=30000 -c lock_timeout=5000",
     ) as conn:
         yield conn

@@ -23,22 +23,18 @@ def show_request_form():
 
     if not submitted:
         return
-    if (
-        equipment_id is None or category_id is None
-        or priority not in PRIORITIES or not description
-    ):
+    if equipment_id is None or category_id is None or not description:
         st.error("Выберите оборудование, категорию и приоритет и заполните описание.")
         return
 
     with session.api_client() as api:
-        created = session.call(lambda: api.post("/requests", json={
+        created = api.post("/requests", json={
             "equipment_id": equipment_id,
             "fault_category_id": category_id,
             "description": description,
             "priority": priority,
-        }))
-    if created:
-        st.success(f"Заявка №{created['request_id']} зарегистрирована.")
+        })
+    st.success(f"Заявка №{created['request_id']} зарегистрирована.")
 
 
 st.title("Мои заявки")
@@ -112,10 +108,9 @@ st.text(request["description"])
 
 if request["status"] == "NEW" and st.button("Отменить заявку"):
     with session.api_client() as api:
-        cancelled = session.call(lambda: api.post(f"/requests/{request_id}/cancel"))
-    if cancelled:
-        st.session_state["requests_notice"] = f"Заявка №{request_id} отменена."
-        st.rerun()
+        api.post(f"/requests/{request_id}/cancel")
+    st.session_state["requests_notice"] = f"Заявка №{request_id} отменена."
+    st.rerun()
 
 st.subheader("Выполненные работы")
 with session.api_client() as api:

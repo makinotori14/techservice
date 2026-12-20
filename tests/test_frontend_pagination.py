@@ -1,16 +1,9 @@
-from contextlib import contextmanager
-from pathlib import Path
-import sys
 import unittest
 from unittest.mock import patch
 
 from streamlit.testing.v1 import AppTest
 
-ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(ROOT / "app"))
-
-from api_client import ApiError, ApiPage
-from test_frontend_pages import EMPLOYEE, FakeApi
+from test_frontend_pages import ApiError, ApiPage, EMPLOYEE, FakeApi, running_page as running
 
 
 def collection(rows):
@@ -19,17 +12,6 @@ def collection(rows):
         start = (page - 1) * page_size
         return ApiPage(filtered[start:start + page_size], len(filtered), page, page_size)
     return fetch
-
-
-@contextmanager
-def running(name, api, **state):
-    with patch("session.get_client", return_value=api), patch("streamlit.page_link"), patch("requests.sessions.Session.request") as http:
-        page = AppTest.from_file(str(ROOT / "app/pages" / f"{name}.py"), default_timeout=20)
-        page.session_state["employee"] = dict(EMPLOYEE)
-        for key, value in state.items():
-            page.session_state[key] = value
-        page.run()
-        yield page, http
 
 
 def card(number=1, status="NEW"):

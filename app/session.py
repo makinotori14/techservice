@@ -1,7 +1,6 @@
 import streamlit as st
 import streamlit_authenticator as stauth
 import jwt
-from contextlib import contextmanager
 
 if __package__:
     from .api_client import ApiClient, ApiError, BearerCredentials
@@ -16,12 +15,9 @@ PENDING_KEY = "auth_cookie_pending"
 
 
 def init_authenticator():
-    try:
-        key = st.secrets["auth"]["cookie_key"]
-    except (KeyError, FileNotFoundError):
-        raise ApiError("Задайте [auth].cookie_key в .streamlit/secrets.toml.", status_code=503) from None
+    key = st.secrets["auth"]["cookie_key"]
     if not isinstance(key, str) or len(key.encode("utf-8")) < 32:
-        raise ApiError("Для cookie_key нужен случайный секрет длиной не менее 32 байт.", status_code=503)
+        raise ValueError("Для cookie_key нужен случайный секрет длиной не менее 32 байт.")
     auth = stauth.Authenticate(
         {"usernames": {}}, cookie_name=COOKIE_NAME, cookie_key=key,
         cookie_expiry_days=1, auto_hash=False,
@@ -69,7 +65,7 @@ def restore(auth):
     _accept(auth, credentials, employee)
 
 
-def get_client() -> ApiClient:
+def api_client() -> ApiClient:
     credentials = st.session_state.get(CREDENTIALS_KEY)
     if not isinstance(credentials, BearerCredentials):
         raise ApiError("Требуется вход в систему.", status_code=401)
@@ -94,7 +90,7 @@ def finish_cookie_login():
 
 
 def refresh_employee() -> dict:
-    with get_client() as api:
+    with api_client() as api:
         employee = api.get("/auth/me")
     st.session_state[EMPLOYEE_KEY] = dict(employee)
     return st.session_state[EMPLOYEE_KEY]
@@ -114,7 +110,7 @@ def forget(auth):
 
 def logout(_event=None) -> None:
     try:
-        with get_client() as api:
+        with api_client() as api:
             api.post("/auth/logout")
     except ApiError as error:
         if error.status_code != 401:
@@ -125,26 +121,3 @@ def logout(_event=None) -> None:
         st.session_state["logout"] = True
         if warning:
             st.session_state["logout_warning"] = warning
-
-
-def report_error(error: ApiError) -> None:
-    st.error(str(error))
-    if error.outcome_unknown:
-        st.warning("Перед повтором проверьте результат: операция могла уже сохраниться.")
-
-
-@contextmanager
-def api_client():
-    client = get_client()
-    try:
-        yield client
-    finally:
-        client.close()
-
-
-def call(fn):
-    try:
-        return fn()
-    except ApiError as error:
-        report_error(error)
-        return None
