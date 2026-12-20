@@ -76,8 +76,8 @@ python -m pip install -r requirements.txt
 Пароли задавайте локально или через `pgpass`.
 
 ```bash
-export TEST_DATABASE_URL='postgresql://test_app@127.0.0.1:25432/techservice_test'
-export TEST_DATABASE_ADMIN_URL='postgresql://test_admin@127.0.0.1:25432/techservice_test'
+export TEST_DATABASE_URL='postgresql://test_app@127.0.0.1:5432/techservice_test'
+export TEST_DATABASE_ADMIN_URL='postgresql://test_admin@127.0.0.1:5432/techservice_test'
 python -m unittest discover -s tests -v
 ```
 
@@ -101,5 +101,7 @@ docker compose exec -T postgres sh -c 'psql -v ON_ERROR_STOP=1 -1 -U "$POSTGRES_
 
 - [Оригинальное ТЗ](docs/task.pdf) и [краткие требования](docs/cp_constraints.md).
 - [ER-диаграмма](docs/er.mmd), [функциональные зависимости и обоснование модели](docs/data_model_explanation.md).
+- [Бизнес-логика и жизненный цикл заявки](docs/business_logic.md): функции, триггеры, аудит.
+- [Отчёты Q1–Q8, VIEW и MATERIALIZED VIEW](docs/reports.md).
 - [Транзакции и конкурентный доступ](docs/transactions.md).
 - [Планы и результаты оптимизации](docs/index_measurements.md).
