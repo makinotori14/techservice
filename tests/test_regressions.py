@@ -14,39 +14,51 @@ from psycopg import sql
 from psycopg.conninfo import conninfo_to_dict
 from psycopg.rows import dict_row, tuple_row
 
-from app.reports_sql import MONTHLY_FLOW
-from app.request_import import CsvRow, import_requests
-from scripts import big, demo, update_import
+from backend.reports_sql import MONTHLY_FLOW
+from backend.request_import import CsvRow, import_requests
+from scripts import db, gen_data
 
 
-class BigMetadataTests(unittest.TestCase):
+class BenchmarkMetadataTests(unittest.TestCase):
     @staticmethod
     def generate():
-        return big.generate_meta(
+        return gen_data.generate_rows(
             random.Random(2026), 1000,
-            [(1, ("Модель",))], [(1, ("Неисправность",))], list(range(100)),
+            [(1, ("Модель",))], [(1, ("Неисправность",))], list(range(30)), list(range(100)),
         )
 
     def test_status_matches_works_and_result(self):
-        _, requests = self.generate()
+        data = self.generate()
+        requests = data["repair_requests"]
+        works = {row[0] for row in data["repair_works"]}
+        results = {row[0] for row in data["repair_results"]}
+        participants = {}
+        for request_id, role, _, _ in data["request_participants"]:
+            participants.setdefault(request_id, set()).add(role)
         self.assertEqual(
-            {row["status"] for row in requests},
+            {row[4] for row in requests},
             {"NEW", "ASSIGNED", "IN_PROGRESS", "CLOSED", "CANCELLED"},
         )
-        for row in requests:
-            with self.subTest(status=row["status"], equipment=row["eq_index"]):
-                self.assertEqual(bool(row["works"]), row["status"] in ("IN_PROGRESS", "CLOSED"))
-                self.assertEqual(row["result"] is not None, row["status"] == "CLOSED")
-                self.assertEqual("assigned_at" in row, row["status"] in ("ASSIGNED", "IN_PROGRESS", "CLOSED"))
+        for request_id, row in enumerate(requests):
+            status = row[4]
+            with self.subTest(status=status, equipment=row[0]):
+                self.assertEqual(request_id in works, status in ("IN_PROGRESS", "CLOSED"))
+                self.assertEqual(request_id in results, status == "CLOSED")
+                roles = {"REPORTER"}
+                if status in ("ASSIGNED", "IN_PROGRESS", "CLOSED"):
+                    roles.update(("DISPATCHER", "TECHNICIAN"))
+                self.assertEqual(participants[request_id], roles)
 
     def test_cancellation_has_date_and_precedes_next_request(self):
-        _, requests = self.generate()
+        data = self.generate()
+        requests = data["repair_requests"]
+        cancellations = {row[0]: row[4] for row in data["request_status_history"]}
         for index, row in enumerate(requests):
-            self.assertEqual(row["cancelled_at"] is not None, row["status"] == "CANCELLED")
-            if row["cancelled_at"] is not None:
-                self.assertGreater(row["cancelled_at"], row["created_at"])
-                if index + 1 < len(requests) and requests[index + 1]["eq_index"] == row["eq_index"]:
-                    self.assertLess(row["cancelled_at"], requests[index + 1]["created_at"])
+            self.assertEqual(index in cancellations, row[4] == "CANCELLED")
+            if index in cancellations:
+                self.assertGreater(cancellations[index], row[5])
+                if index + 1 < len(requests) and requests[index + 1][0] == row[0]:
+                    self.assertLess(cancellations[index], requests[index + 1][5])
 
     def test_fixed_seed_is_reproducible(self):
         self.assertEqual(self.generate(), self.generate())
@@ -194,7 +206,7 @@ class DatabaseRegressionTests(unittest.TestCase):
         self.assert_priority_uses_column_default()
 
     def test_import_empty_priority_uses_column_default(self):
-        self.run_generator(big, big.generate_big, 200, 2026)
+        self.run_generator("benchmark", 200, 2026)
         actor = self.conn.execute("SELECT employee_id, email FROM employees WHERE can_assign LIMIT 1").fetchone()
         reporter = self.conn.execute("SELECT email FROM employees WHERE NOT can_assign AND NOT can_repair LIMIT 1").fetchone()
         category = self.conn.execute(
@@ -237,33 +249,6 @@ class DatabaseRegressionTests(unittest.TestCase):
         self.conn.execute(update.read_text(encoding="utf-8-sig"))
         self.assertEqual(self.conn.execute(metadata_sql).fetchone(), metadata)
         self.assertEqual(self.conn.execute("SELECT * FROM repair_requests ORDER BY request_id").fetchall(), before)
-        self.assert_priority_uses_column_default()
-
-    def test_import_update_existing_database_preserves_data_and_permissions(self):
-        self.create_request("2100-01-01")
-        root = Path(__file__).resolve().parent.parent
-        # Воспроизводим предыдущую версию БД в тестовой транзакции:
-        # старая create_request без общей операции создания от другого автора.
-        self.conn.execute((root / "sql" / "updates" / "request_priority_default.sql").read_text(encoding="utf-8-sig"))
-        self.conn.execute("DROP FUNCTION public.create_request_as(bigint,bigint,bigint,bigint,text,varchar)")
-        metadata_sql = """
-            SELECT oid, proowner, proacl::text, prosecdef, proconfig
-            FROM pg_proc WHERE oid = 'public.create_request(bigint,bigint,bigint,text,varchar)'::regprocedure
-        """
-        metadata = self.conn.execute(metadata_sql).fetchone()
-        before = self.conn.execute("SELECT * FROM repair_requests ORDER BY request_id").fetchall()
-        for _ in range(2):
-            self.run_generator(update_import, update_import.update_import)
-            self.assertEqual(self.conn.execute(metadata_sql).fetchone(), metadata)
-            self.assertEqual(self.conn.execute("SELECT * FROM repair_requests ORDER BY request_id").fetchall(), before)
-        self.assertTrue(self.conn.execute("""
-            SELECT has_function_privilege(%s, 'public.create_request_as(bigint,bigint,bigint,bigint,text,varchar)', 'EXECUTE') AS allowed
-        """, (self.app_role,)).fetchone()["allowed"])
-        self.assertEqual(self.conn.execute("""
-            SELECT count(*) AS public_grants FROM pg_proc p, aclexplode(p.proacl) a
-            WHERE p.oid = 'public.create_request_as(bigint,bigint,bigint,bigint,text,varchar)'::regprocedure
-              AND a.grantee = 0
-        """).fetchone()["public_grants"], 0)
         self.assert_priority_uses_column_default()
 
     def test_monthly_opening_balance_cancellations_and_empty_month(self):
@@ -327,7 +312,7 @@ class DatabaseRegressionTests(unittest.TestCase):
             self.assertEqual(row["backlog_end"], 0)
             self.assertIsNone(row["created_change_percent"])
 
-    def run_generator(self, module, function, *args, fail_refresh=False):
+    def run_generator(self, *args, fail_refresh=False):
         connection = self.conn
 
         class RefreshFailure:
@@ -353,11 +338,11 @@ class DatabaseRegressionTests(unittest.TestCase):
             "POSTGRES_PASSWORD": "unused_by_patched_connect",
         }
         with (
-            patch.dict(os.environ, settings), patch.object(module, "load_dotenv"),
+            patch.dict(os.environ, settings), patch.object(db, "load_dotenv"),
             patch.object(connection, "row_factory", tuple_row),
-            patch.object(module.psycopg, "connect", side_effect=connect), redirect_stdout(io.StringIO()),
+            patch.object(db.psycopg, "connect", side_effect=connect), redirect_stdout(io.StringIO()),
         ):
-            function(*args)
+            gen_data.generate(*args)
 
     def assert_summary_is_current(self):
         actual = self.conn.execute("""
@@ -379,12 +364,18 @@ class DatabaseRegressionTests(unittest.TestCase):
         self.assertEqual(actual, expected)
 
     def test_generators_keep_consistent_states_history_and_summary_on_reload(self):
-        self.run_generator(demo, demo.generate_demo)
+        self.run_generator("demo")
         demo_ids = self.conn.execute("SELECT request_id FROM repair_requests ORDER BY request_id").fetchall()
+        self.assertEqual(len(demo_ids), 1000)
+        self.assertEqual(self.conn.execute("SELECT count(*) FROM equipment").fetchone()["count"], 200)
+        self.assertEqual(self.conn.execute("SELECT count(*) FROM employees").fetchone()["count"], 60)
+        with self.assertRaises(psycopg.errors.UniqueViolation):
+            self.run_generator("demo")
+        self.assertEqual(self.conn.execute("SELECT request_id FROM repair_requests ORDER BY request_id").fetchall(), demo_ids)
         self.assert_summary_is_current()
         for target in (1000, 200):
             with self.subTest(target=target):
-                self.run_generator(big, big.generate_big, target, 2026)
+                self.run_generator("benchmark", target, 2026)
                 self.assert_summary_is_current()
                 remaining = self.conn.execute("""
                     SELECT r.request_id FROM repair_requests r
@@ -413,11 +404,11 @@ class DatabaseRegressionTests(unittest.TestCase):
                 self.assertEqual(last["backlog_end"], active)
 
     def test_refresh_failure_rolls_back_replacement_and_preserves_summary(self):
-        self.run_generator(big, big.generate_big, 200, 2026)
+        self.run_generator("benchmark", 200, 2026)
         before = self.conn.execute("SELECT * FROM repair_requests ORDER BY request_id").fetchall()
         summary_before = self.conn.execute("SELECT * FROM mv_category_summary ORDER BY fault_category_id").fetchall()
         with self.assertRaises(psycopg.errors.DivisionByZero):
-            self.run_generator(big, big.generate_big, 400, 42, fail_refresh=True)
+            self.run_generator("benchmark", 400, 42, fail_refresh=True)
         self.assertEqual(self.conn.execute("SELECT * FROM repair_requests ORDER BY request_id").fetchall(), before)
         self.assertEqual(
             self.conn.execute("SELECT * FROM mv_category_summary ORDER BY fault_category_id").fetchall(),

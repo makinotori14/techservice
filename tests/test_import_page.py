@@ -1,20 +1,11 @@
-"""Импорт в UI: доступ, ошибки и отсутствие повторной записи при листании."""
-
-import sys
 import unittest
 from contextlib import contextmanager
 from pathlib import Path
-from unittest.mock import patch
 
-from streamlit.testing.v1 import AppTest
+from test_frontend_pages import ApiError, FakeApi, running_page as running_frontend
+
 
 ROOT = Path(__file__).resolve().parent.parent
-PAGE = ROOT / "app" / "pages" / "import_requests.py"
-sys.path.insert(0, str(ROOT / "app"))
-
-from api_client import ApiError  # noqa: E402
-
-
 TEMPLATE = (ROOT / "data" / "requests_example.csv").read_bytes()
 EMPLOYEE = {"employee_id": 1, "department_id": 1, "full_name": "Тестовый сотрудник",
             "email": "test@example.com", "can_assign": True, "can_repair": False,
@@ -32,28 +23,6 @@ PREVIEW = {
 }
 
 
-class FakeApi:
-    def __init__(self, **handlers):
-        self.handlers = handlers
-        self.calls = []
-
-    def _handle(self, path, kwargs):
-        self.calls.append((path, kwargs))
-        handler = self.handlers.get(path)
-        if handler is None:
-            raise AssertionError(f"Неожиданный запрос {path}")
-        return handler(**kwargs) if callable(handler) else handler
-
-    def upload(self, path, content, *, filename="requests.csv", params=None):
-        return self._handle(path, {"content": content, "filename": filename, "params": params})
-
-    def download(self, path):
-        return self._handle(path, {})
-
-    def close(self):
-        pass
-
-
 class FakeApiError:
     def __init__(self, error):
         self.error = error
@@ -64,15 +33,7 @@ class FakeApiError:
 
 @contextmanager
 def running_page(api, employee=None, content=None):
-    """Страница выполняется с подставным клиентом, включая клики по кнопкам."""
-    def client():
-        return api
-
-    with patch("session.get_client", side_effect=client), patch("requests.sessions.Session.request") as http:
-        page = AppTest.from_file(str(PAGE), default_timeout=20)
-        if employee is not None:
-            page.session_state["employee"] = employee
-        page.run()
+    with running_frontend("import_requests", api, employee) as (page, http):
         if content is not None:
             page.file_uploader[0].set_value([("requests_example.csv", content, "text/csv")])
             page.run()

@@ -1,5 +1,3 @@
-"""Настоящие COMMIT/ROLLBACK и два независимых подключения в отдельной тестовой БД."""
-
 import os
 import re
 import threading

@@ -6,7 +6,7 @@
 - Стенд — отдельная БД с большим набором, подключение администратора.
 - Объём данных: repair_requests 125 296, repair_works 348 423, request_participants 338 484, repair_results 103 466, equipment 25 000, employees 100, departments 5, rooms 30, equipment_types 5, fault_categories 3, request_status_history 15 097, audit_log 125 396
 - Метод: EXPLAIN (ANALYZE, BUFFERS, TIMING OFF, SUMMARY ON), 5 прогонов, медиана Execution Time
-- Запросы совпадают с текстами приложения: app/db.py (REQUEST_DETAILS + SQL-пагинация), app/reports_sql.py (WORKLOAD_PERIOD)
+- Это исторический замер до перехода на FastAPI. SQL прежних выборок сохранён в `sql/benchmarks/` для сопоставимости; отчёт трудозатрат использует `sql/reports/workload_period.sql`.
 - Чтение измеряется в одном снимке REPEATABLE READ до любых тестовых вставок. Количество строк сверяется до и после каждого EXPLAIN. В фазе «до» три индекса временно удаляются.
 - Запись измеряется отдельно после чтения. Берётся медиана 5 вставок по 8000 работ без времени COMMIT и отката. Каждая вставка откатывается, счётчики сверяются до и после. Удаление индексов также откатывается, индексы сохраняются.
 

@@ -1,19 +1,10 @@
-"""Синхронный транспорт для постепенного перевода страниц на FastAPI.
-
-Без Streamlit, SQL и глобальной сессии. Клиент создаётся отдельно для пользователя;
-старые cookie Streamlit не преобразуются в API-credentials автоматически.
-"""
-
-import base64
 import re
 from dataclasses import dataclass, field
-from datetime import date, datetime
-from enum import Enum
+from datetime import date
 from typing import Any, Mapping
 from urllib.parse import urlsplit
 
 import requests
-from requests.auth import AuthBase
 
 if __package__:
     from .config import ApiSettings, api_settings
@@ -30,44 +21,12 @@ class ApiError(Exception):
 
 
 @dataclass(frozen=True)
-class BasicCredentials:
-    email: str
-    password: str = field(repr=False)
-
-    def __post_init__(self):
-        if not self.email.strip() or ":" in self.email:
-            raise ValueError("Для HTTP Basic нужна почта без двоеточия.")
-        if not 1 <= len(self.password.encode("utf-8")) <= 72:
-            raise ValueError("Пароль должен содержать от 1 до 72 байт в UTF-8.")
-
-
-class _UTF8BasicAuth(AuthBase):
-    def __init__(self, credentials):
-        # Обычный requests.HTTPBasicAuth использует Latin-1, а API принимает UTF-8.
-        value = f"{credentials.email.strip().lower()}:{credentials.password}".encode("utf-8")
-        self._header = "Basic " + base64.b64encode(value).decode("ascii")
-
-    def __call__(self, request):
-        request.headers["Authorization"] = self._header
-        return request
-
-
-@dataclass(frozen=True)
 class BearerCredentials:
     token: str = field(repr=False)
 
     def __post_init__(self):
         if not re.fullmatch(r"[0-9a-f]{64}", self.token):
             raise ValueError("Некорректный токен API-сессии.")
-
-
-class _BearerAuth(AuthBase):
-    def __init__(self, credentials):
-        self._token = credentials.token
-
-    def __call__(self, request):
-        request.headers["Authorization"] = "Bearer " + self._token
-        return request
 
 
 @dataclass(frozen=True)
@@ -100,14 +59,12 @@ class ApiPage:
 def _query_value(value):
     if isinstance(value, bool):
         return "true" if value else "false"
-    if isinstance(value, (date, datetime)):
+    if isinstance(value, date):
         return value.isoformat()
-    if isinstance(value, Enum):
-        return value.value
     return value
 
 
-def _error_message(response):
+def _error_message(status, payload):
     # Не показываем HTML прокси, request body и технический текст requests.
     defaults = {
         401: "Войдите в API заново: учётные данные недействительны.",
@@ -118,15 +75,12 @@ def _error_message(response):
         422: "Проверьте введённые данные.",
         503: "Backend или база данных временно недоступны.",
     }
-    if 300 <= response.status_code < 400:
+    if 300 <= status < 400:
         return "Backend вернул перенаправление. Проверьте BACKEND_URL."
     # Не раскрываем необработанные исключения сервера при 5xx.
-    if response.status_code >= 500:
-        return defaults.get(response.status_code, "Backend не смог выполнить запрос.")
-    try:
-        detail = response.json().get("detail")
-    except (ValueError, AttributeError):
-        detail = None
+    if status >= 500:
+        return defaults.get(status, "Backend не смог выполнить запрос.")
+    detail = payload.get("detail") if isinstance(payload, dict) else None
     if isinstance(detail, str) and detail:
         return detail
     if isinstance(detail, list):
@@ -136,20 +90,18 @@ def _error_message(response):
                 messages.append(error["msg"])
         if messages:
             return " ".join(dict.fromkeys(messages))
-    return defaults.get(response.status_code, "Не удалось выполнить запрос к backend.")
+    return defaults.get(status, "Не удалось выполнить запрос к backend.")
 
 
 class ApiClient:
-    def __init__(self, settings: ApiSettings | None = None, credentials: BasicCredentials | BearerCredentials | None = None):
+    def __init__(self, settings: ApiSettings | None = None, credentials: BearerCredentials | None = None):
         self.settings = settings if settings is not None else api_settings()
         self._session = requests.Session()
         # Не используем случайные credentials из ~/.netrc или HTTP_PROXY окружения.
         self._session.trust_env = False
         self._session.headers["Accept"] = "application/json"
-        if isinstance(credentials, BearerCredentials):
-            self._session.auth = _BearerAuth(credentials)
-        elif credentials is not None:
-            self._session.auth = _UTF8BasicAuth(credentials)
+        if credentials is not None:
+            self._session.headers["Authorization"] = "Bearer " + credentials.token
 
     def close(self):
         self._session.close()
@@ -179,27 +131,26 @@ class ApiClient:
                 method, url, params=query, json=json, files=files,
                 timeout=self.settings.timeout, allow_redirects=False,
             )
-        except (requests.Timeout, requests.ConnectionError):
-            message = "Не удалось дождаться ответа backend. Проверьте соединение и повторите позже."
-            if write:
-                message += " Перед повтором проверьте результат операции: сервер мог сохранить данные."
-            raise ApiError(message, outcome_unknown=write) from None
         except requests.RequestException:
             raise ApiError("Не удалось отправить запрос к backend.", outcome_unknown=write) from None
         with response:
-            if not 200 <= response.status_code < 300:
-                raise ApiError(
-                    _error_message(response), status_code=response.status_code,
-                    outcome_unknown=write and response.status_code >= 500,
-                )
             if response.status_code == 204:
                 return None
-            if binary:
+            success = 200 <= response.status_code < 300
+            if binary and success:
                 return response.content
             try:
-                return response.json()
+                payload = response.json()
             except ValueError:
-                raise ApiError("Backend вернул некорректный JSON.", outcome_unknown=write) from None
+                if success:
+                    raise ApiError("Backend вернул некорректный JSON.", outcome_unknown=write) from None
+                payload = None
+            if not success:
+                raise ApiError(
+                    _error_message(response.status_code, payload), status_code=response.status_code,
+                    outcome_unknown=write and response.status_code >= 500,
+                )
+            return payload
 
     def get(self, path, *, params: Mapping | None = None):
         return self._request("GET", path, params=params)

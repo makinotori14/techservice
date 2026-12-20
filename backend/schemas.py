@@ -86,6 +86,10 @@ class Employee(BaseModel):
     is_active: bool
 
 
+class EmployeeRecord(Employee):
+    department: str
+
+
 class Person(BaseModel):
     employee_id: int
     full_name: str

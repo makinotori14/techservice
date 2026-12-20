@@ -1,5 +1,3 @@
-"""API → ограниченная роль PostgreSQL. Только отдельная тестовая БД, полный rollback."""
-
 import os
 import hashlib
 import re
@@ -68,7 +66,9 @@ class BackendIntegrationTests(unittest.TestCase):
         return employee_id, email
 
     def login(self, email, password=None):
-        self.client.auth = (email, password or self.password)
+        response = self.client.post("/auth/login", json={"email": email, "password": password or self.password})
+        self.assertEqual(response.status_code, 200, response.text)
+        self.client.headers["Authorization"] = "Bearer " + response.json()["access_token"]
 
     def create_request(self):
         response = self.client.post("/requests", json={
@@ -142,17 +142,19 @@ class BackendIntegrationTests(unittest.TestCase):
         self.assertNotIn("password", response.text)
         employee_id = response.json()["employee_id"]
         self.assertEqual(self.client.put(f"/employees/{employee_id}/password", json={"password": "new-password"}).status_code, 204)
-        self.login(email, "old-password")
-        self.assertEqual(self.client.get("/auth/me").status_code, 401)
+        response = self.client.post("/auth/login", json={"email": email, "password": "old-password"})
+        self.assertEqual(response.status_code, 401, response.text)
         self.login(email, "new-password")
         self.assertEqual(self.client.get("/auth/me").status_code, 200)
+        employee_authorization = self.client.headers["Authorization"]
         self.login(self.dispatcher_email)
         response = self.client.put(f"/employees/{employee_id}", json={
             "department_id": self.department, "full_name": "API new", "is_active": False,
         })
         self.assertEqual(response.status_code, 200, response.text)
-        self.login(email, "new-password")
-        self.assertEqual(self.client.get("/auth/me").status_code, 401)
+        response = self.client.post("/auth/login", json={"email": email, "password": "new-password"})
+        self.assertEqual(response.status_code, 401, response.text)
+        self.assertEqual(self.client.get("/auth/me", headers={"Authorization": employee_authorization}).status_code, 401)
 
     def test_csv_import_preview_and_partial_acceptance(self):
         self.login(self.dispatcher_email)
@@ -168,6 +170,50 @@ class BackendIntegrationTests(unittest.TestCase):
         self.assertEqual(len(response.json()["accepted"]), 1)
         self.assertEqual(len(response.json()["rejected"]), 1)
         self.assertEqual(self.value("SELECT count(*) FROM repair_requests"), before + 1)
+
+    def test_named_references_crud_permissions_validation_and_conflicts(self):
+        for path, maximum in (
+            ("/references/departments", 120),
+            ("/references/equipment-types", 100),
+            ("/references/fault-categories", 120),
+        ):
+            with self.subTest(path=path):
+                self.login(self.reporter_email)
+                self.assertEqual(self.client.post(path, json={"name": "Denied"}).status_code, 403)
+                self.login(self.dispatcher_email)
+                name = "O'Brien % " + self.suffix
+                response = self.client.post(path, json={"name": name})
+                self.assertEqual(response.status_code, 201, response.text)
+                record = response.json()
+                detail = f"{path}/{record['id']}"
+                self.assertEqual(self.client.get(detail).json(), record)
+                response = self.client.get(path, params={"search": name, "page_size": 1})
+                self.assertEqual(response.status_code, 200, response.text)
+                self.assertEqual(response.json()["total"], 1)
+                self.assertEqual(response.json()["items"], [record])
+
+                self.login(self.reporter_email)
+                self.assertEqual(self.client.get(detail).json(), record)
+                self.assertEqual(self.client.put(detail, json={"name": "Denied"}).status_code, 403)
+                self.assertEqual(self.client.delete(detail).status_code, 403)
+                self.assertEqual(self.client.get(detail).json(), record)
+
+                self.login(self.dispatcher_email)
+                self.assertEqual(self.client.post(path, json={"name": name}).status_code, 409)
+                for invalid in (" ", "x" * (maximum + 1)):
+                    self.assertEqual(self.client.post(path, json={"name": invalid}).status_code, 422)
+                    self.assertEqual(self.client.put(detail, json={"name": invalid}).status_code, 422)
+                self.assertEqual(self.client.get(detail).json(), record)
+                renamed = "x" * maximum
+                response = self.client.put(detail, json={"name": renamed})
+                self.assertEqual(response.status_code, 200, response.text)
+                self.assertEqual(response.json(), dict(record, name=renamed))
+                response = self.client.delete(detail)
+                self.assertEqual(response.status_code, 204, response.text)
+                self.assertEqual(response.content, b"")
+                self.assertEqual(self.client.get(detail).status_code, 404)
+                self.assertEqual(self.client.put(detail, json={"name": name}).status_code, 404)
+                self.assertEqual(self.client.delete(detail).status_code, 404)
 
     def test_reports_and_paginated_lists(self):
         self.create_request()
@@ -189,28 +235,68 @@ class BackendIntegrationTests(unittest.TestCase):
         self.login(self.technician_email)
         self.assertEqual(self.client.get("/repairs").status_code, 200)
 
+    def test_equipment_report_with_and_without_active_request(self):
+        for requested in (False, True):
+            if requested:
+                self.create_request()
+            for has_active_request in (False, True):
+                with self.subTest(requested=requested, has_active_request=has_active_request):
+                    response = self.client.get("/reports/equipment", params={
+                        "search": self.inventory, "has_active_request": has_active_request,
+                    })
+                    self.assertEqual(response.status_code, 200, response.text)
+                    expected = int(requested == has_active_request)
+                    self.assertEqual(response.json()["total"], expected)
+                    self.assertEqual(len(response.json()["items"]), expected)
+                    if expected:
+                        self.assertEqual(response.json()["items"][0]["inventory_number"], self.inventory)
+
+    def test_catalog_filters_and_literal_search(self):
+        for search, active, expected in (
+            (self.inventory.lower(), True, 1),
+            (self.inventory, False, 0),
+            ("O'Brien", True, 0),
+        ):
+            with self.subTest(search=search, active=active):
+                response = self.client.get("/equipment", params={
+                    "search": search, "is_active": active, "equipment_type_id": self.equipment_type,
+                })
+                self.assertEqual(response.status_code, 200, response.text)
+                self.assertEqual(response.json()["total"], expected)
+                if expected:
+                    self.assertEqual(response.json()["items"][0]["equipment_id"], self.equipment)
+        self.login(self.dispatcher_email)
+        response = self.client.get("/employees", params={
+            "search": self.suffix, "can_repair": True, "is_active": True, "page_size": 1,
+        })
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()["total"], 1)
+        self.assertEqual(response.json()["items"][0]["employee_id"], self.technician)
+        self.assertEqual(response.json()["items"][0]["department"], self.suffix)
+        self.assertNotIn("password", response.text)
+
     def session_token(self):
-        response = self.client.post("/auth/login", auth=None, json={"email": self.reporter_email, "password": self.password})
+        response = self.client.post("/auth/login", json={"email": self.reporter_email, "password": self.password})
         self.assertEqual(response.status_code, 200, response.text)
         return response.json()["access_token"]
 
     def test_bearer_session_logout_expiry_and_password_reset(self):
         token = self.session_token()
         headers = {"Authorization": "Bearer " + token}
-        self.assertEqual(self.client.get("/auth/me", auth=None, headers=headers).status_code, 200)
-        self.assertEqual(self.client.post("/auth/logout", auth=None, headers=headers).status_code, 204)
-        self.assertEqual(self.client.get("/auth/me", auth=None, headers=headers).status_code, 401)
+        self.assertEqual(self.client.get("/auth/me", headers=headers).status_code, 200)
+        self.assertEqual(self.client.post("/auth/logout", headers=headers).status_code, 204)
+        self.assertEqual(self.client.get("/auth/me", headers=headers).status_code, 401)
         expired = "b" * 64
         self.conn.execute(
             """INSERT INTO auth_sessions (token_hash, employee_id, created_at, expires_at)
                VALUES (%s, %s, CURRENT_TIMESTAMP - interval '2 days', CURRENT_TIMESTAMP - interval '1 day')""",
             (hashlib.sha256(expired.encode()).hexdigest(), self.reporter),
         )
-        self.assertEqual(self.client.get("/auth/me", auth=None, headers={"Authorization": "Bearer " + expired}).status_code, 401)
+        self.assertEqual(self.client.get("/auth/me", headers={"Authorization": "Bearer " + expired}).status_code, 401)
         token = self.session_token()
         self.login(self.dispatcher_email)
         self.assertEqual(self.client.put(f"/employees/{self.reporter}/password", json={"password": "changed-password"}).status_code, 204)
-        self.assertEqual(self.client.get("/auth/me", auth=None, headers={"Authorization": "Bearer " + token}).status_code, 401)
+        self.assertEqual(self.client.get("/auth/me", headers={"Authorization": "Bearer " + token}).status_code, 401)
 
     def test_disabling_employee_revokes_tokens_even_after_reactivation(self):
         token = self.session_token()
@@ -220,7 +306,7 @@ class BackendIntegrationTests(unittest.TestCase):
                 "department_id": self.department, "full_name": "reporter", "is_active": active,
             })
             self.assertEqual(response.status_code, 200, response.text)
-            self.assertEqual(self.client.get("/auth/me", auth=None, headers={"Authorization": "Bearer " + token}).status_code, 401)
+            self.assertEqual(self.client.get("/auth/me", headers={"Authorization": "Bearer " + token}).status_code, 401)
 
     def test_search_and_pagination_reach_late_reference_and_people_records(self):
         prefix = "PAGE-" + self.suffix

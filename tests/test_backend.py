@@ -1,11 +1,9 @@
-"""HTTP-контракт API и проверки доступа без подключения к PostgreSQL."""
-
 from collections import deque
 import base64
 import hashlib
 from datetime import datetime, timezone
 import unittest
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
 import bcrypt
 import psycopg
@@ -37,7 +35,8 @@ class BackendTests(unittest.TestCase):
         app.dependency_overrides[current_employee] = lambda: self.employee
         self.addCleanup(app.dependency_overrides.clear)
         self.client = TestClient(app)
-        self.client.auth = ("person@test.example", "test-password")
+        self.token = "a" * 64
+        self.client.headers["Authorization"] = "Bearer " + self.token
         self.addCleanup(self.client.close)
 
     def execute(self, statement, params=()):
@@ -81,17 +80,35 @@ class BackendTests(unittest.TestCase):
     def test_missing_auth_rejected_before_database(self):
         for path in ("/equipment", "/requests", "/auth/me", "/reports/monthly", "/health/db"):
             with self.subTest(path=path):
-                self.assertEqual(self.client.get(path, auth=None).status_code, 401)
+                response = self.client.get(path, headers={"Authorization": ""})
+                self.assertEqual(response.status_code, 401)
+                self.assertEqual(response.headers["www-authenticate"], "Bearer")
         self.assertEqual(self.queries, [])
 
     def test_invalid_stored_hash_is_not_server_error(self):
-        del app.dependency_overrides[current_employee]
         self.auth_row["password_hash"] = "invalid"
-        self.assertEqual(self.client.get("/auth/me").status_code, 401)
+        response = self.client.post("/auth/login", json={"email": self.employee.email, "password": "test-password"})
+        self.assertEqual(response.status_code, 401)
+        self.assertEqual(response.headers["www-authenticate"], "Bearer")
+
+    def test_login_rejects_wrong_password_inactive_and_unknown_employee(self):
+        valid_row = self.auth_row
+        for row, password in (
+            (valid_row, "wrong-password"),
+            (dict(valid_row, is_active=False), "test-password"),
+            (None, "test-password"),
+        ):
+            with self.subTest(row=row, password=password):
+                self.auth_row = row
+                response = self.client.post("/auth/login", json={"email": self.employee.email, "password": password})
+                self.assertEqual(response.status_code, 401)
+                self.assertEqual(response.headers["www-authenticate"], "Bearer")
+                self.assertNotIn("access_token", response.json())
+        self.assertFalse(any("INSERT INTO auth_sessions" in text for text, _ in self.queries))
 
     def test_login_returns_opaque_token_and_stores_only_hash(self):
         self.results.extend([{}, {"expires_at": datetime(2026, 12, 20, tzinfo=timezone.utc)}])
-        response = self.client.post("/auth/login", auth=None, json={"email": "person@test.example", "password": "test-password"})
+        response = self.client.post("/auth/login", headers={"Authorization": ""}, json={"email": "person@test.example", "password": "test-password"})
         self.assertEqual(response.status_code, 200, response.text)
         token = response.json()["access_token"]
         self.assertEqual(len(token), 64)
@@ -99,21 +116,57 @@ class BackendTests(unittest.TestCase):
         self.assertEqual(response.headers["cache-control"], "no-store")
         self.assertNotIn("password", response.text)
 
-    def test_utf8_password_and_malformed_basic_header(self):
-        del app.dependency_overrides[current_employee]
+    def test_login_accepts_utf8_password(self):
         password = "пароль"
         self.auth_row["password_hash"] = bcrypt.hashpw(password.encode(), bcrypt.gensalt(rounds=4)).decode()
-        header = "Basic " + base64.b64encode(f"person@test.example:{password}".encode()).decode()
-        self.assertEqual(self.client.get("/auth/me", auth=None, headers={"Authorization": header}).status_code, 200)
-        for header in ("Basic !!!", "Basic " + base64.b64encode(b"no-colon").decode(), "Bearer nope"):
-            self.assertEqual(self.client.get("/auth/me", auth=None, headers={"Authorization": header}).status_code, 401)
+        self.results.extend([{}, {"expires_at": datetime(2026, 12, 20, tzinfo=timezone.utc)}])
+        response = self.client.post("/auth/login", json={"email": self.employee.email, "password": password})
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertNotIn(password, response.text)
 
-    def test_cross_site_browser_writes_are_rejected(self):
-        response = self.client.post("/requests/5/cancel", headers={"Origin": "https://untrusted.example"})
-        self.assertEqual(response.status_code, 403)
+    def test_basic_and_malformed_bearer_rejected_before_database(self):
+        basic = "Basic " + base64.b64encode(b"person@test.example:test-password").decode()
+        for header in (basic, "Basic !!!", "Bearer", "Bearer nope", "Bearer " + "A" * 64):
+            for method, path in (("GET", "/auth/me"), ("POST", "/auth/logout"), ("POST", "/requests/5/cancel")):
+                with self.subTest(header=header, path=path):
+                    response = self.client.request(method, path, headers={"Authorization": header})
+                    self.assertEqual(response.status_code, 401)
+                    self.assertEqual(response.headers["www-authenticate"], "Bearer")
         self.assertEqual(self.queries, [])
-        self.results.extend([self.card(), {"request_id": 5}])
-        self.assertEqual(self.client.post("/requests/5/cancel", headers={"Origin": "http://testserver"}).status_code, 200)
+
+    def test_browser_cookie_does_not_replace_bearer_token(self):
+        response = self.client.post("/requests/5/cancel", headers={
+            "Authorization": "", "Origin": "https://untrusted.example",
+            "Cookie": "techservice_api_auth=" + self.token,
+        })
+        self.assertEqual(response.status_code, 401)
+        self.assertEqual(self.queries, [])
+
+    def test_bearer_session_profile_and_logout(self):
+        del app.dependency_overrides[current_employee]
+        self.results.extend([self.employee.model_dump(), self.employee.model_dump(), {}])
+        response = self.client.get("/auth/me")
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json(), self.employee.model_dump())
+        self.assertEqual(self.queries[-1][1], (hashlib.sha256(self.token.encode()).hexdigest(),))
+        self.assertEqual(self.client.post("/auth/logout").status_code, 204)
+        self.assertIn("DELETE FROM auth_sessions", self.queries[-1][0])
+        self.assertEqual(self.queries[-1][1], (hashlib.sha256(self.token.encode()).hexdigest(),))
+
+    def test_unknown_or_expired_bearer_session_is_rejected(self):
+        del app.dependency_overrides[current_employee]
+        self.results.append(None)
+        response = self.client.get("/auth/me")
+        self.assertEqual(response.status_code, 401)
+        self.assertEqual(response.headers["www-authenticate"], "Bearer")
+
+    def test_openapi_advertises_only_bearer_authentication(self):
+        schema = self.client.get("/openapi.json").json()
+        self.assertEqual(schema["components"]["securitySchemes"], {
+            "HTTPBearer": {"type": "http", "scheme": "bearer"},
+        })
+        self.assertNotIn("security", schema["paths"]["/auth/login"]["post"])
+        self.assertEqual(schema["paths"]["/auth/me"]["get"]["security"], [{"HTTPBearer": []}])
 
     def test_role_guards(self):
         for path in ("/dispatch/queue", "/dispatch/technicians", "/repairs", "/employees", "/requests?scope=all"):
@@ -215,6 +268,16 @@ class BackendTests(unittest.TestCase):
         response = self.client.get("/equipment")
         self.assertEqual(response.status_code, 503)
         self.assertNotIn("sensitive", response.text)
+
+    def test_missing_database_configuration_fails_before_connecting(self):
+        with (
+            patch("backend.db.load_dotenv"),
+            patch.dict("os.environ", {}, clear=True),
+            patch("backend.db.psycopg.connect") as connect,
+        ):
+            with self.assertRaises(KeyError):
+                next(get_db())
+            connect.assert_not_called()
 
     def csv(self):
         return b"inventory_number;category;reporter_email;description;priority\nTEST-1;Fault;person@test.example;Broken;\n"

@@ -1,6 +1,3 @@
-"""HTTP-клиент: контракт пагинации, авторизация и безопасная обработка ошибок."""
-
-import base64
 from datetime import date
 import json
 import unittest
@@ -8,7 +5,7 @@ from unittest.mock import Mock, patch
 
 import requests
 
-from app.api_client import ApiClient, ApiError, ApiPage, BasicCredentials
+from app.api_client import ApiClient, ApiError, ApiPage, BearerCredentials
 from app.config import ApiSettings
 
 
@@ -118,13 +115,12 @@ class ApiClientTests(unittest.TestCase):
 
 
 class ApiCredentialsTests(unittest.TestCase):
-    def test_credentials_are_utf8_and_client_specific(self):
-        credentials = BasicCredentials(email=" PERSON@Test.Example ", password="пароль")
-        self.assertNotIn("пароль", repr(credentials))
+    def test_bearer_credentials_are_private_and_client_specific(self):
+        credentials = BearerCredentials(token="a" * 64)
+        self.assertNotIn(credentials.token, repr(credentials))
         with ApiClient(ApiSettings(), credentials) as first, ApiClient(ApiSettings()) as second:
             request = first._session.prepare_request(requests.Request("GET", "http://localhost:8000/auth/me"))
-            encoded = request.headers["Authorization"].split(" ", 1)[1]
-            self.assertEqual(base64.b64decode(encoded).decode(), "person@test.example:пароль")
+            self.assertEqual(request.headers["Authorization"], "Bearer " + credentials.token)
             request = second._session.prepare_request(requests.Request("GET", "http://localhost:8000/health"))
             self.assertNotIn("Authorization", request.headers)
             self.assertIsNot(first._session, second._session)

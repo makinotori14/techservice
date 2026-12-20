@@ -1,5 +1,3 @@
-"""Описание страниц в одном месте, без Streamlit и обращения к данным."""
-
 from dataclasses import dataclass
 from typing import Mapping
 
@@ -13,14 +11,14 @@ class PageSpec:
 
 
 PAGES = (
-    PageSpec("pages/home.py", "Главная", default=True),
-    PageSpec("pages/equipment.py", "Оборудование"),
-    PageSpec("pages/requests.py", "Мои заявки"),
-    PageSpec("pages/dispatch.py", "Диспетчерская", "can_assign"),
-    PageSpec("pages/import_requests.py", "Импорт заявок", "can_assign"),
-    PageSpec("pages/repairs.py", "Мои ремонты", "can_repair"),
-    PageSpec("pages/references.py", "Справочники", "can_assign"),
-    PageSpec("pages/reports.py", "Отчёты"),
+    PageSpec("views/home.py", "Главная", default=True),
+    PageSpec("views/equipment.py", "Оборудование"),
+    PageSpec("views/requests.py", "Мои заявки"),
+    PageSpec("views/dispatch.py", "Диспетчерская", "can_assign"),
+    PageSpec("views/import_requests.py", "Импорт заявок", "can_assign"),
+    PageSpec("views/repairs.py", "Мои ремонты", "can_repair"),
+    PageSpec("views/references.py", "Справочники", "can_assign"),
+    PageSpec("views/reports.py", "Отчёты"),
 )
 
 

@@ -20,9 +20,5 @@ if submitted:
     if not email.strip() or not password:
         st.error("Укажите почту и пароль.")
     else:
-        try:
-            session.login(email, password)
-        except session.ApiError as error:
-            st.error(str(error))
-        else:
-            session.finish_cookie_login()
+        session.login(email, password)
+        session.finish_cookie_login()

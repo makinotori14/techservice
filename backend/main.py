@@ -5,24 +5,13 @@ from fastapi.responses import JSONResponse
 
 from backend import auth, catalog, imports, reports, requests
 from backend.db import Db, database_error
+from backend.request_import import ImportFileError, ImportPermissionError
 
 
 app = FastAPI(
     title="Техсервис API", version="0.1.0",
-    description="API текущего функционала. Bearer-сессия через /auth/login или HTTP Basic. Все списки имеют SQL-пагинацию.",
+    description="API текущего функционала. Bearer-сессия через /auth/login. Все списки имеют SQL-пагинацию.",
 )
-
-
-@app.middleware("http")
-async def protect_browser_writes(request: Request, call_next):
-    # Basic credentials могут кешироваться браузером: чужой сайт не должен
-    # инициировать запись через простую HTML-форму. CORS пока не включён.
-    origin = request.headers.get("origin")
-    if request.method in {"POST", "PUT", "PATCH", "DELETE"} and origin:
-        own_origin = f"{request.url.scheme}://{request.url.netloc}"
-        if origin.rstrip("/") != own_origin:
-            return JSONResponse(status_code=403, content={"detail": "Запросы на запись с другого сайта запрещены."})
-    return await call_next(request)
 
 
 @app.exception_handler(psycopg.Error)
@@ -36,6 +25,13 @@ async def handle_validation_error(request: Request, error: RequestValidationErro
     # Стандартный ответ включает input, в котором может оказаться пароль сотрудника.
     details = [{key: item[key] for key in ("loc", "msg", "type")} for item in error.errors()]
     return JSONResponse(status_code=422, content={"detail": details})
+
+
+@app.exception_handler(ImportFileError)
+@app.exception_handler(ImportPermissionError)
+async def handle_import_error(request: Request, error: ImportFileError | ImportPermissionError):
+    status = 403 if isinstance(error, ImportPermissionError) else 422
+    return JSONResponse(status_code=status, content={"detail": str(error)})
 
 
 @app.get("/health")

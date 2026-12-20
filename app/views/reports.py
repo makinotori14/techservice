@@ -11,8 +11,6 @@ ROLES = {"REPORTER": "Заявитель", "TECHNICIAN": "Техник"}
 
 
 def show_report(rows, labels, empty_message="Нет данных за выбранный период."):
-    if rows is None:
-        return
     if not rows:
         st.info(empty_message)
         return
@@ -85,7 +83,7 @@ with session.api_client() as api:
         api, "/reports/employees", "Сотрудник", "report_employee_choice", id_field="employee_id",
         format_func=lambda row: f"{row['full_name']} · {row['email']}",
     )
-    if role and employee_id:
+    if employee_id is not None:
         employee_requests = report_rows(
             api, "/reports/employee-requests", {"role": role, "employee_id": employee_id}
         )
@@ -106,7 +104,7 @@ with session.api_client() as api:
                 "outcome": "Итог",
             },
         )
-    elif role and not employee_id:
+    else:
         st.info("Выберите сотрудника.")
 
     st.subheader("Категории неисправностей")
@@ -231,8 +229,6 @@ with session.api_client() as api:
     st.subheader("Сводка по категориям неисправностей")
     st.caption("MATERIALIZED VIEW mv_category_summary · снимок обновляется по кнопке")
     summary = report_rows(api, "/reports/category-summary")
-    if summary is None:
-        st.stop()
     if not summary:
         st.info("Сводка пуста: в справочнике нет категорий неисправностей.")
         st.stop()
@@ -251,9 +247,8 @@ with session.api_client() as api:
         },
     )
     if st.button("Обновить сводку"):
-        refreshed = session.call(lambda: api.post("/reports/category-summary/refresh"))
-        if refreshed and refreshed.get("refreshed_at"):
-            st.session_state["reports_notice"] = (
-                f"Сводка обновлена: {format_moment(refreshed['refreshed_at'])}."
-            )
-            st.rerun()
+        refreshed = api.post("/reports/category-summary/refresh")
+        st.session_state["reports_notice"] = (
+            f"Сводка обновлена: {format_moment(refreshed['refreshed_at'])}."
+        )
+        st.rerun()

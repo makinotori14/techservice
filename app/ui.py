@@ -1,15 +1,12 @@
-"""Общие элементы интерфейса. Здесь нет соединений и выполнения SQL."""
-
 import streamlit as st
 
 if __package__:
-    from .api_client import ApiError, ApiPage
+    from .api_client import ApiPage
 else:
-    from api_client import ApiError, ApiPage
+    from api_client import ApiPage
 
 
 def select_sort(columns, ascending=False):
-    """Возвращает поле и направление, пригодные для параметров API."""
     field, direction = st.columns(2)
     label = field.selectbox("Сортировка", list(columns))
     ascending = direction.checkbox("По возрастанию", value=ascending)
@@ -17,7 +14,6 @@ def select_sort(columns, ascending=False):
 
 
 def works_rows(items):
-    """Строки работ для таблицы с прежними русскими заголовками колонок."""
     return [
         {
             "Вид работы": row["work_kind"],
@@ -30,7 +26,6 @@ def works_rows(items):
 
 
 def paginated_rows(fetch, key, scope):
-    """Общая пагинация API, предпросмотра CSV и уже сохранённых результатов."""
     page_size = st.selectbox("Записей на странице", (10, 20, 50, 100), index=1, key=f"{key}_size")
     scope = (scope, page_size)
     page_state = f"{key}_page"
@@ -39,14 +34,10 @@ def paginated_rows(fetch, key, scope):
         st.session_state[page_state] = 1
         st.session_state.pop(f"{key}_selection", None)
 
-    try:
-        result = fetch(st.session_state.get(page_state, 1), page_size)
-        if result.page > result.total_pages:
-            st.session_state.pop(f"{key}_selection", None)
-            result = fetch(result.total_pages, page_size)
-    except ApiError as error:
-        st.error(str(error))
-        st.stop()
+    result = fetch(st.session_state.get(page_state, 1), page_size)
+    if result.page > result.total_pages:
+        st.session_state.pop(f"{key}_selection", None)
+        result = fetch(result.total_pages, page_size)
 
     if not result.total:
         st.session_state[page_state] = 1
@@ -89,7 +80,6 @@ def api_list(client, path, params, key):
 
 
 def local_list(items, key, scope=None):
-    """Листает снимок в памяти, не выполняя повторных POST/импорта."""
     def fetch(page, size):
         start = (page - 1) * size
         return ApiPage(items[start:start + size], len(items), page, size)
@@ -99,18 +89,13 @@ def local_list(items, key, scope=None):
 
 def api_choice(client, path, label, key, *, id_field="id", format_func=None,
                params=None, current_id=None, current=None, search_max_chars=255):
-    """Выбор из одной страницы API; исходная связь при редактировании не теряется."""
     search = st.text_input(f"Поиск: {label}", key=f"{key}_search", max_chars=search_max_chars).strip()
     rows = api_list(client, path, dict(params or {}, search=search), key)
     records = {row[id_field]: row for row in rows}
     if current_id is not None and current_id not in records:
         # Отдельный GET нужен только для исходного значения, не для всего справочника.
         if current is None:
-            try:
-                current = client.get(f"{path}/{current_id}")
-            except ApiError as error:
-                st.error(str(error))
-                st.stop()
+            current = client.get(f"{path}/{current_id}")
         records[current_id] = current
     labels = {
         value: format_func(row) if format_func else row["name"]

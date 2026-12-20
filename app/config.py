@@ -1,5 +1,3 @@
-"""Настройки HTTP-клиента. Не зависят от Streamlit и не открывают соединения."""
-
 from dataclasses import dataclass
 import math
 import os
@@ -16,16 +14,13 @@ class ApiSettings:
     read_timeout: float = 35.0
 
     def __post_init__(self):
-        try:
-            url = urlsplit(self.base_url)
-            valid = (
-                url.scheme in {"http", "https"} and url.hostname and url.port != 0
-                and url.username is None and url.password is None and not url.query and not url.fragment
-                and not any(char.isspace() for char in self.base_url)
-                and "\\" not in self.base_url
-            )
-        except ValueError:
-            valid = False
+        url = urlsplit(self.base_url)
+        valid = (
+            url.scheme in {"http", "https"} and url.hostname and url.port != 0
+            and url.username is None and url.password is None and not url.query and not url.fragment
+            and not any(char.isspace() for char in self.base_url)
+            and "\\" not in self.base_url
+        )
         if not valid:
             raise ValueError("BACKEND_URL должен быть HTTP(S)-адресом без credentials, query и fragment.")
         for value in (self.connect_timeout, self.read_timeout):
@@ -40,12 +35,8 @@ class ApiSettings:
 
 def api_settings() -> ApiSettings:
     load_dotenv(Path(__file__).resolve().parent.parent / ".env")
-    try:
-        connect_timeout = float(os.getenv("BACKEND_CONNECT_TIMEOUT", "3"))
-        read_timeout = float(os.getenv("BACKEND_READ_TIMEOUT", "35"))
-    except ValueError:
-        raise ValueError("Таймауты backend должны быть числами.") from None
     return ApiSettings(
-        base_url=os.getenv("BACKEND_URL", f"http://localhost:{os.getenv('BACKEND_PORT', '8000')}"),
-        connect_timeout=connect_timeout, read_timeout=read_timeout,
+        base_url=os.getenv("BACKEND_URL", "http://localhost:8000"),
+        connect_timeout=float(os.getenv("BACKEND_CONNECT_TIMEOUT", "3")),
+        read_timeout=float(os.getenv("BACKEND_READ_TIMEOUT", "35")),
     )
