@@ -1,10 +1,123 @@
+---
+title: Техсервис — физическая модель данных
+config:
+  theme: neutral
+  fontFamily: Arial, sans-serif
+---
 erDiagram
-    "Подразделение" ||--o{ "Сотрудник" : "объединяет"
-    "Вид оборудования" ||--o{ "Оборудование" : "классифицирует"
-    "Помещение" ||--o{ "Оборудование" : "место установки"
-    "Оборудование" ||--o{ "Заявка" : "объект ремонта"
-    "Категория неисправности" ||--o{ "Заявка" : "классифицирует"
-    "Сотрудник" ||--o{ "Участие в заявке" : "участвует"
-    "Заявка" ||--|{ "Участие в заявке" : "содержит"
-    "Заявка" ||--o{ "Выполненная работа" : "содержит"
-    "Заявка" ||--o| "Результат ремонта" : "имеет итог"
+    direction LR
+    accTitle: ER-диаграмма Техсервиса в нотации Crow's Foot
+    accDescr: Все 13 таблиц PostgreSQL с атрибутами и внешними ключами. Поля обязательны, кроме явно отмеченных NULL. PK — первичный ключ, FK — внешний ключ, UK — уникальный ключ. В rooms два поля образуют один составной UK.
+
+    departments {
+        BIGINT department_id PK
+        VARCHAR(120) name UK
+    }
+
+    employees {
+        BIGINT employee_id PK
+        BIGINT department_id FK
+        VARCHAR(180) full_name
+        VARCHAR(255) email UK
+        TEXT password_hash
+        BOOLEAN can_assign
+        BOOLEAN can_repair
+        BOOLEAN is_active
+    }
+
+    rooms {
+        BIGINT room_id PK
+        VARCHAR(100) building UK "составной UK"
+        VARCHAR(30) room_number UK "составной UK"
+    }
+
+    equipment_types {
+        BIGINT equipment_type_id PK
+        VARCHAR(100) name UK
+    }
+
+    equipment {
+        BIGINT equipment_id PK
+        VARCHAR(60) inventory_number UK
+        BIGINT equipment_type_id FK
+        BIGINT room_id FK
+        VARCHAR(180) model_name
+        BOOLEAN is_active
+    }
+
+    fault_categories {
+        BIGINT fault_category_id PK
+        VARCHAR(120) name UK
+    }
+
+    repair_requests {
+        BIGINT request_id PK
+        BIGINT equipment_id FK
+        BIGINT fault_category_id FK
+        TEXT description
+        VARCHAR(10) priority
+        VARCHAR(15) status
+        TIMESTAMPTZ created_at
+    }
+
+    request_participants {
+        BIGINT request_id PK, FK
+        VARCHAR(12) role_in_request PK
+        BIGINT employee_id FK
+        TIMESTAMPTZ recorded_at
+    }
+
+    repair_works {
+        BIGINT work_id PK
+        BIGINT request_id FK
+        VARCHAR(20) work_kind
+        TEXT description
+        INTEGER duration_minutes
+        TIMESTAMPTZ recorded_at
+    }
+
+    repair_results {
+        BIGINT request_id PK, FK
+        VARCHAR(10) outcome
+        TEXT conclusion
+        TIMESTAMPTZ completed_at
+    }
+
+    auth_sessions {
+        TEXT token_hash PK
+        BIGINT employee_id FK
+        TIMESTAMPTZ created_at
+        TIMESTAMPTZ expires_at
+    }
+
+    request_status_history {
+        BIGINT history_id PK
+        BIGINT request_id FK
+        VARCHAR(15) from_status "NULL"
+        VARCHAR(15) to_status
+        BIGINT actor_id "NULL, без FK"
+        TIMESTAMPTZ changed_at
+    }
+
+    audit_log {
+        BIGINT audit_id PK
+        VARCHAR(63) table_name
+        BIGINT record_id "без FK"
+        VARCHAR(8) operation
+        BIGINT actor_id "NULL, без FK"
+        JSONB old_data "NULL"
+        JSONB new_data "NULL"
+        TIMESTAMPTZ changed_at
+    }
+
+    departments ||..o{ employees : "объединяет"
+    equipment_types ||..o{ equipment : "классифицирует"
+    rooms ||..o{ equipment : "место установки"
+    equipment ||..o{ repair_requests : "объект ремонта"
+    fault_categories ||..o{ repair_requests : "категория"
+    employees ||..o{ request_participants : "участвует"
+    repair_requests ||--o{ request_participants : "участники"
+    repair_requests ||..o{ repair_works : "работы"
+    repair_requests ||--o| repair_results : "итог"
+    employees ||..o{ auth_sessions : "API-сессии"
+    repair_requests ||..o{ request_status_history : "история статусов"
