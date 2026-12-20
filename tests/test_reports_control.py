@@ -9,7 +9,7 @@ import psycopg
 from psycopg.conninfo import conninfo_to_dict
 from psycopg.rows import dict_row
 
-from app.reports_sql import CATEGORY_OVER_THRESHOLD, CLOSED_DURATION, TECHNICIAN_RATING
+from backend.reports_sql import CATEGORY_OVER_THRESHOLD, CLOSED_DURATION, TECHNICIAN_RATING
 
 MAIN_TABLES = (
     "departments", "employees", "rooms", "equipment_types", "equipment",

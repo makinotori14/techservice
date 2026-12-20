@@ -1,7 +1,7 @@
 import unittest
 from unittest.mock import patch
 
-from app.request_import import CSV_COLUMNS, ImportFileError, MAX_FILE_BYTES, parse_csv
+from backend.request_import import CSV_COLUMNS, ImportFileError, MAX_FILE_BYTES, parse_csv
 
 
 HEADER = ";".join(CSV_COLUMNS) + "\n"
@@ -47,5 +47,5 @@ class CsvImportParsingTests(unittest.TestCase):
     def test_file_size_and_record_count_limits(self):
         with self.assertRaises(ImportFileError):
             parse_csv(b"x" * (MAX_FILE_BYTES + 1))
-        with patch("app.request_import.MAX_ROWS", 2), self.assertRaises(ImportFileError):
+        with patch("backend.request_import.MAX_ROWS", 2), self.assertRaises(ImportFileError):
             parse_csv((HEADER + ROW * 3).encode("utf-8"))

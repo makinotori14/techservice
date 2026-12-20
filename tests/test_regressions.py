@@ -14,8 +14,8 @@ from psycopg import sql
 from psycopg.conninfo import conninfo_to_dict
 from psycopg.rows import dict_row, tuple_row
 
-from app.reports_sql import MONTHLY_FLOW
-from app.request_import import CsvRow, import_requests
+from backend.reports_sql import MONTHLY_FLOW
+from backend.request_import import CsvRow, import_requests
 from scripts import db, gen_data
 
 

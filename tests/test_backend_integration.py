@@ -171,6 +171,50 @@ class BackendIntegrationTests(unittest.TestCase):
         self.assertEqual(len(response.json()["rejected"]), 1)
         self.assertEqual(self.value("SELECT count(*) FROM repair_requests"), before + 1)
 
+    def test_named_references_crud_permissions_validation_and_conflicts(self):
+        for path, maximum in (
+            ("/references/departments", 120),
+            ("/references/equipment-types", 100),
+            ("/references/fault-categories", 120),
+        ):
+            with self.subTest(path=path):
+                self.login(self.reporter_email)
+                self.assertEqual(self.client.post(path, json={"name": "Denied"}).status_code, 403)
+                self.login(self.dispatcher_email)
+                name = "O'Brien % " + self.suffix
+                response = self.client.post(path, json={"name": name})
+                self.assertEqual(response.status_code, 201, response.text)
+                record = response.json()
+                detail = f"{path}/{record['id']}"
+                self.assertEqual(self.client.get(detail).json(), record)
+                response = self.client.get(path, params={"search": name, "page_size": 1})
+                self.assertEqual(response.status_code, 200, response.text)
+                self.assertEqual(response.json()["total"], 1)
+                self.assertEqual(response.json()["items"], [record])
+
+                self.login(self.reporter_email)
+                self.assertEqual(self.client.get(detail).json(), record)
+                self.assertEqual(self.client.put(detail, json={"name": "Denied"}).status_code, 403)
+                self.assertEqual(self.client.delete(detail).status_code, 403)
+                self.assertEqual(self.client.get(detail).json(), record)
+
+                self.login(self.dispatcher_email)
+                self.assertEqual(self.client.post(path, json={"name": name}).status_code, 409)
+                for invalid in (" ", "x" * (maximum + 1)):
+                    self.assertEqual(self.client.post(path, json={"name": invalid}).status_code, 422)
+                    self.assertEqual(self.client.put(detail, json={"name": invalid}).status_code, 422)
+                self.assertEqual(self.client.get(detail).json(), record)
+                renamed = "x" * maximum
+                response = self.client.put(detail, json={"name": renamed})
+                self.assertEqual(response.status_code, 200, response.text)
+                self.assertEqual(response.json(), dict(record, name=renamed))
+                response = self.client.delete(detail)
+                self.assertEqual(response.status_code, 204, response.text)
+                self.assertEqual(response.content, b"")
+                self.assertEqual(self.client.get(detail).status_code, 404)
+                self.assertEqual(self.client.put(detail, json={"name": name}).status_code, 404)
+                self.assertEqual(self.client.delete(detail).status_code, 404)
+
     def test_reports_and_paginated_lists(self):
         self.create_request()
         period = "date_from=2026-01-01&date_to=2026-12-31"
@@ -228,6 +272,8 @@ class BackendIntegrationTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200, response.text)
         self.assertEqual(response.json()["total"], 1)
         self.assertEqual(response.json()["items"][0]["employee_id"], self.technician)
+        self.assertEqual(response.json()["items"][0]["department"], self.suffix)
+        self.assertNotIn("password", response.text)
 
     def session_token(self):
         response = self.client.post("/auth/login", json={"email": self.reporter_email, "password": self.password})

@@ -4,11 +4,9 @@ from typing import Annotated
 from fastapi import APIRouter, HTTPException, Query, UploadFile
 from fastapi.responses import FileResponse
 
-from app.request_import import (
-    MAX_FILE_BYTES, import_requests, parse_csv,
-)
 from backend.auth import Dispatcher
 from backend.db import Db
+from backend.request_import import MAX_FILE_BYTES, import_requests, parse_csv
 from backend.schemas import ImportPreview, ImportResult, Pagination
 
 

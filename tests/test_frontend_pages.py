@@ -104,7 +104,7 @@ class FrontendPagesTests(unittest.TestCase):
 
     def test_employees_tab_renders_department_names_and_creation_form(self):
         api = FakeApi(**{
-            "/employees": page_of([dict(EMPLOYEE)]),
+            "/employees": page_of([dict(EMPLOYEE, department="ИТ")]),
             "/references/departments": page_of([{"id": 2, "name": "ИТ"}]),
         })
         page, http = run_page("references", api, reference_tabs="Сотрудники")
@@ -113,6 +113,29 @@ class FrontendPagesTests(unittest.TestCase):
         self.assertEqual(page.expander[0].label, "Новый сотрудник")
         department = page.selectbox(key="employee_add_department_selection")
         self.assertIn("ИТ", department.options)
+        self.assertFalse(any(path.startswith("/references/departments/") for path, _ in api.calls))
+        http.assert_not_called()
+
+    def test_empty_employee_list_keeps_creation_available_when_departments_exist(self):
+        api = FakeApi(**{
+            "/employees": page_of([]),
+            "/references/departments": page_of([{"id": 2, "name": "ИТ"}]),
+        })
+        page, http = run_page("references", api, reference_tabs="Сотрудники")
+        self.assertFalse(page.exception)
+        self.assertEqual(page.expander[0].label, "Новый сотрудник")
+        self.assertIn("ИТ", page.selectbox(key="employee_add_department_selection").options)
+        http.assert_not_called()
+
+    def test_employee_creation_requires_existing_department(self):
+        api = FakeApi(**{
+            "/employees": page_of([]),
+            "/references/departments": page_of([]),
+        })
+        page, http = run_page("references", api, reference_tabs="Сотрудники")
+        self.assertFalse(page.exception)
+        self.assertEqual(page.info[0].value, "Сначала добавьте подразделение.")
+        self.assertFalse(page.expander)
         http.assert_not_called()
 
     def test_expired_session_returns_to_login_without_repeating_request(self):

@@ -161,20 +161,9 @@ def show_employees():
     with session.api_client() as api:
         search = st.text_input("ФИО или почта", key="employees_search").strip()
         employees = api_list(api, "/employees", {"search": search}, "employees_list")
-        # Это только проверка наличия подразделений, не ограничение вариантов выбора.
-        probe = api.get_page("/references/departments", page=1, page_size=1)
-        departments = {row["id"]: row["name"] for row in probe.items}
-        for department_id in {row["department_id"] for row in employees} - departments.keys():
-            record = api.get(f"/references/departments/{department_id}")
-            departments[department_id] = record["name"]
-
         if employees:
-            rows = [
-                dict(row, department=departments.get(row["department_id"], "—"))
-                for row in employees
-            ]
             st.dataframe(
-                rows, column_order=("full_name", "email", "department", "can_assign", "can_repair", "is_active"),
+                employees, column_order=("full_name", "email", "department", "can_assign", "can_repair", "is_active"),
                 column_config={
                     "full_name": "ФИО", "email": "Почта", "department": "Подразделение",
                     "can_assign": "Право назначения", "can_repair": "Право ремонта", "is_active": "Активность",
@@ -182,7 +171,7 @@ def show_employees():
                 hide_index=True,
             )
 
-        if not departments:
+        if not employees and not api.get_page("/references/departments", page=1, page_size=1).total:
             st.info("Сначала добавьте подразделение.")
             return
         with st.expander("Новый сотрудник"):
@@ -190,7 +179,7 @@ def show_employees():
 
         if not employees:
             return
-        by_id = {row["employee_id"]: dict(row, department=departments.get(row["department_id"], "—")) for row in employees}
+        by_id = {row["employee_id"]: row for row in employees}
         labels = {key: f"{row['full_name']} · {row['email']}" for key, row in by_id.items()}
         employee_id = st.selectbox("Сотрудник для изменения", labels, index=None, format_func=labels.get, key="employees_list_selection")
         if employee_id not in by_id:

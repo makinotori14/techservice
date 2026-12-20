@@ -10,7 +10,7 @@ import bcrypt
 import psycopg
 from psycopg.conninfo import conninfo_to_dict
 
-from app import request_import
+from backend import request_import
 
 
 class TechserviceIntegrationTests(unittest.TestCase):

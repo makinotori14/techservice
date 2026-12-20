@@ -3,12 +3,11 @@ from typing import Annotated
 
 import bcrypt
 from fastapi import APIRouter, Query, Response
-from psycopg import sql
 
-from backend.auth import CurrentEmployee, Dispatcher, DispatcherWriter, EMPLOYEE_COLUMNS
+from backend.auth import CurrentEmployee, Dispatcher, DispatcherWriter
 from backend.db import Db, paginate, required
 from backend.schemas import (
-    Employee, EmployeeCreate, EmployeeFilters, EmployeeWrite, Equipment, EquipmentFilters,
+    Employee, EmployeeCreate, EmployeeFilters, EmployeeRecord, EmployeeWrite, Equipment, EquipmentFilters,
     EquipmentTypeWrite, EquipmentWrite, Id, NameWrite, NamedRecord, Page,
     PasswordWrite, Room, RoomWrite, SearchPagination,
 )
@@ -54,52 +53,116 @@ def update_equipment(equipment_id: Id, body: EquipmentWrite, db: Db, employee: D
     return get_equipment(equipment_id, db, employee)
 
 
-def named_reference(path, table, id_column, body_model):
-    table_sql = sql.Identifier(table)
-    id_sql = sql.Identifier(id_column)
-
-    def list_records(db: Db, employee: CurrentEmployee, pagination: Annotated[SearchPagination, Query()]):
-        return paginate(
-            db, sql.SQL("SELECT {} AS id, name FROM {} WHERE strpos(lower(name), lower(%(search)s)) > 0").format(id_sql, table_sql),
-            {"search": pagination.search}, pagination, "name ASC, id ASC",
-        )
-
-    def get_record(record_id: Id, db: Db, employee: CurrentEmployee):
-        return required(db.execute(
-            sql.SQL("SELECT {} AS id, name FROM {} WHERE {} = %s").format(id_sql, table_sql, id_sql),
-            (record_id,),
-        ).fetchone())
-
-    def create_record(body: body_model, db: Db, employee: DispatcherWriter):
-        return db.execute(
-            sql.SQL("INSERT INTO {} (name) VALUES (%s) RETURNING {} AS id, name").format(table_sql, id_sql),
-            (body.name,),
-        ).fetchone()
-
-    def update_record(record_id: Id, body: body_model, db: Db, employee: DispatcherWriter):
-        return required(db.execute(
-            sql.SQL("UPDATE {} SET name = %s WHERE {} = %s RETURNING {} AS id, name")
-            .format(table_sql, id_sql, id_sql), (body.name, record_id),
-        ).fetchone())
-
-    def delete_record(record_id: Id, db: Db, employee: DispatcherWriter):
-        required(db.execute(
-            sql.SQL("DELETE FROM {} WHERE {} = %s RETURNING {}").format(table_sql, id_sql, id_sql),
-            (record_id,),
-        ).fetchone())
-        return Response(status_code=204)
-
-    base = f"/references/{path}"
-    router.add_api_route(base, list_records, methods=["GET"], response_model=Page[NamedRecord], name=f"list_{table}")
-    router.add_api_route(base + "/{record_id}", get_record, methods=["GET"], response_model=NamedRecord, name=f"get_{table}")
-    router.add_api_route(base, create_record, methods=["POST"], response_model=NamedRecord, status_code=201, name=f"create_{table}")
-    router.add_api_route(base + "/{record_id}", update_record, methods=["PUT"], response_model=NamedRecord, name=f"update_{table}")
-    router.add_api_route(base + "/{record_id}", delete_record, methods=["DELETE"], status_code=204, name=f"delete_{table}")
+@router.get("/references/departments", response_model=Page[NamedRecord])
+def list_departments(db: Db, employee: CurrentEmployee, pagination: Annotated[SearchPagination, Query()]):
+    return paginate(
+        db, "SELECT department_id AS id, name FROM departments WHERE strpos(lower(name), lower(%(search)s)) > 0",
+        {"search": pagination.search}, pagination, "name ASC, id ASC",
+    )
 
 
-named_reference("departments", "departments", "department_id", NameWrite)
-named_reference("equipment-types", "equipment_types", "equipment_type_id", EquipmentTypeWrite)
-named_reference("fault-categories", "fault_categories", "fault_category_id", NameWrite)
+@router.get("/references/departments/{record_id}", response_model=NamedRecord)
+def get_departments(record_id: Id, db: Db, employee: CurrentEmployee):
+    return required(db.execute(
+        "SELECT department_id AS id, name FROM departments WHERE department_id = %s", (record_id,),
+    ).fetchone())
+
+
+@router.post("/references/departments", response_model=NamedRecord, status_code=201)
+def create_departments(body: NameWrite, db: Db, employee: DispatcherWriter):
+    return db.execute(
+        "INSERT INTO departments (name) VALUES (%s) RETURNING department_id AS id, name", (body.name,),
+    ).fetchone()
+
+
+@router.put("/references/departments/{record_id}", response_model=NamedRecord)
+def update_departments(record_id: Id, body: NameWrite, db: Db, employee: DispatcherWriter):
+    return required(db.execute(
+        "UPDATE departments SET name = %s WHERE department_id = %s RETURNING department_id AS id, name",
+        (body.name, record_id),
+    ).fetchone())
+
+
+@router.delete("/references/departments/{record_id}", status_code=204)
+def delete_departments(record_id: Id, db: Db, employee: DispatcherWriter):
+    required(db.execute("DELETE FROM departments WHERE department_id = %s RETURNING department_id", (record_id,)).fetchone())
+    return Response(status_code=204)
+
+
+@router.get("/references/equipment-types", response_model=Page[NamedRecord])
+def list_equipment_types(db: Db, employee: CurrentEmployee, pagination: Annotated[SearchPagination, Query()]):
+    return paginate(
+        db, "SELECT equipment_type_id AS id, name FROM equipment_types WHERE strpos(lower(name), lower(%(search)s)) > 0",
+        {"search": pagination.search}, pagination, "name ASC, id ASC",
+    )
+
+
+@router.get("/references/equipment-types/{record_id}", response_model=NamedRecord)
+def get_equipment_types(record_id: Id, db: Db, employee: CurrentEmployee):
+    return required(db.execute(
+        "SELECT equipment_type_id AS id, name FROM equipment_types WHERE equipment_type_id = %s", (record_id,),
+    ).fetchone())
+
+
+@router.post("/references/equipment-types", response_model=NamedRecord, status_code=201)
+def create_equipment_types(body: EquipmentTypeWrite, db: Db, employee: DispatcherWriter):
+    return db.execute(
+        "INSERT INTO equipment_types (name) VALUES (%s) RETURNING equipment_type_id AS id, name", (body.name,),
+    ).fetchone()
+
+
+@router.put("/references/equipment-types/{record_id}", response_model=NamedRecord)
+def update_equipment_types(record_id: Id, body: EquipmentTypeWrite, db: Db, employee: DispatcherWriter):
+    return required(db.execute(
+        "UPDATE equipment_types SET name = %s WHERE equipment_type_id = %s RETURNING equipment_type_id AS id, name",
+        (body.name, record_id),
+    ).fetchone())
+
+
+@router.delete("/references/equipment-types/{record_id}", status_code=204)
+def delete_equipment_types(record_id: Id, db: Db, employee: DispatcherWriter):
+    required(db.execute(
+        "DELETE FROM equipment_types WHERE equipment_type_id = %s RETURNING equipment_type_id", (record_id,),
+    ).fetchone())
+    return Response(status_code=204)
+
+
+@router.get("/references/fault-categories", response_model=Page[NamedRecord])
+def list_fault_categories(db: Db, employee: CurrentEmployee, pagination: Annotated[SearchPagination, Query()]):
+    return paginate(
+        db, "SELECT fault_category_id AS id, name FROM fault_categories WHERE strpos(lower(name), lower(%(search)s)) > 0",
+        {"search": pagination.search}, pagination, "name ASC, id ASC",
+    )
+
+
+@router.get("/references/fault-categories/{record_id}", response_model=NamedRecord)
+def get_fault_categories(record_id: Id, db: Db, employee: CurrentEmployee):
+    return required(db.execute(
+        "SELECT fault_category_id AS id, name FROM fault_categories WHERE fault_category_id = %s", (record_id,),
+    ).fetchone())
+
+
+@router.post("/references/fault-categories", response_model=NamedRecord, status_code=201)
+def create_fault_categories(body: NameWrite, db: Db, employee: DispatcherWriter):
+    return db.execute(
+        "INSERT INTO fault_categories (name) VALUES (%s) RETURNING fault_category_id AS id, name", (body.name,),
+    ).fetchone()
+
+
+@router.put("/references/fault-categories/{record_id}", response_model=NamedRecord)
+def update_fault_categories(record_id: Id, body: NameWrite, db: Db, employee: DispatcherWriter):
+    return required(db.execute(
+        "UPDATE fault_categories SET name = %s WHERE fault_category_id = %s RETURNING fault_category_id AS id, name",
+        (body.name, record_id),
+    ).fetchone())
+
+
+@router.delete("/references/fault-categories/{record_id}", status_code=204)
+def delete_fault_categories(record_id: Id, db: Db, employee: DispatcherWriter):
+    required(db.execute(
+        "DELETE FROM fault_categories WHERE fault_category_id = %s RETURNING fault_category_id", (record_id,),
+    ).fetchone())
+    return Response(status_code=204)
 
 
 @router.get("/references/rooms", response_model=Page[Room])
@@ -138,7 +201,7 @@ def delete_room(room_id: Id, db: Db, employee: DispatcherWriter):
     return Response(status_code=204)
 
 
-@router.get("/employees", response_model=Page[Employee], tags=["Сотрудники"])
+@router.get("/employees", response_model=Page[EmployeeRecord], tags=["Сотрудники"])
 def list_employees(db: Db, employee: Dispatcher, filters: Annotated[EmployeeFilters, Query()]):
     return paginate(
         db, EMPLOYEE_LIST, filters.model_dump(), filters, "full_name, employee_id",
@@ -148,7 +211,8 @@ def list_employees(db: Db, employee: Dispatcher, filters: Annotated[EmployeeFilt
 @router.get("/employees/{employee_id}", response_model=Employee, tags=["Сотрудники"])
 def get_employee(employee_id: Id, db: Db, employee: Dispatcher):
     return required(db.execute(
-        f"SELECT {EMPLOYEE_COLUMNS} FROM employees WHERE employee_id = %s", (employee_id,),
+        """SELECT employee_id, department_id, full_name, email, can_assign, can_repair, is_active
+           FROM employees WHERE employee_id = %s""", (employee_id,),
     ).fetchone())
 
 
@@ -161,18 +225,20 @@ def create_employee(body: EmployeeCreate, db: Db, employee: DispatcherWriter):
     values = body.model_dump(exclude={"password"})
     values["password_hash"] = password_hash(body)
     return db.execute(
-        f"""INSERT INTO employees (department_id, full_name, email, password_hash, can_assign, can_repair, is_active)
+        """INSERT INTO employees (department_id, full_name, email, password_hash, can_assign, can_repair, is_active)
         VALUES (%(department_id)s, %(full_name)s, %(email)s, %(password_hash)s, %(can_assign)s, %(can_repair)s, %(is_active)s)
-        RETURNING {EMPLOYEE_COLUMNS}""", values,
+        RETURNING employee_id, department_id, full_name, email, can_assign, can_repair, is_active""", values,
     ).fetchone()
 
 
 @router.put("/employees/{employee_id}", response_model=Employee, tags=["Сотрудники"])
 def update_employee(employee_id: Id, body: EmployeeWrite, db: Db, employee: DispatcherWriter):
     return required(db.execute(
-        f"""UPDATE employees SET department_id = %(department_id)s, full_name = %(full_name)s,
+        """UPDATE employees SET department_id = %(department_id)s, full_name = %(full_name)s,
                   can_assign = %(can_assign)s, can_repair = %(can_repair)s, is_active = %(is_active)s
-        WHERE employee_id = %(id)s RETURNING {EMPLOYEE_COLUMNS}""", dict(body.model_dump(), id=employee_id),
+        WHERE employee_id = %(id)s
+        RETURNING employee_id, department_id, full_name, email, can_assign, can_repair, is_active""",
+        dict(body.model_dump(), id=employee_id),
     ).fetchone())
 
 

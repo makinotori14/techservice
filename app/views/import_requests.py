@@ -4,7 +4,6 @@ import streamlit as st
 
 import session
 from api_client import ApiPage
-from request_import import MAX_FILE_BYTES
 from ui import local_list, paginated_rows
 
 
@@ -43,7 +42,7 @@ st.download_button(
     mime="text/csv",
 )
 
-uploaded_file = st.file_uploader("Загрузите CSV-файл", type=["csv"], max_upload_size=MAX_FILE_BYTES // (1024 * 1024))
+uploaded_file = st.file_uploader("Загрузите CSV-файл", type=["csv"], max_upload_size=5)
 if uploaded_file is None:
     clear_import()
     st.caption("Выбор файла сам по себе ничего не записывает в БД. Файл не сохраняется на диск.")

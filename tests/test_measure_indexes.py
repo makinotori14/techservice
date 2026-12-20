@@ -8,7 +8,7 @@ import sys
 import unittest
 from unittest.mock import MagicMock, Mock, patch
 
-from app.reports_sql import WORKLOAD_PERIOD
+from backend.reports_sql import WORKLOAD_PERIOD
 from scripts import measure_indexes
 
 

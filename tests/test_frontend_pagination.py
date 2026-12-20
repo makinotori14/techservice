@@ -58,10 +58,12 @@ class FrontendPaginationTests(unittest.TestCase):
 
     def test_employees_and_department_picker_are_not_limited_to_100(self):
         departments = [{"id": i, "name": f"Отдел {i:03}"} for i in range(1, 152)]
-        employees = [dict(EMPLOYEE, employee_id=i, department_id=151, full_name=f"Сотрудник {i:03}") for i in range(1, 152)]
+        employees = [
+            dict(EMPLOYEE, employee_id=i, department_id=151, department="Отдел 151", full_name=f"Сотрудник {i:03}")
+            for i in range(1, 152)
+        ]
         api = FakeApi(**{
             "/employees": collection(employees), "/references/departments": collection(departments),
-            "/references/departments/151": departments[-1],
         })
         with running("references", api, reference_tabs="Сотрудники") as (page, http):
             self.assertFalse(page.exception)
@@ -78,6 +80,7 @@ class FrontendPaginationTests(unittest.TestCase):
             page.text_input(key="employees_search").set_value("151").run()
             self.assertEqual(page.session_state["employees_list_page"], 1)
             self.assertIsNone(page.selectbox(key="employees_list_selection").value)
+            self.assertFalse(any(path.startswith("/references/departments/") for path, _ in api.calls))
             http.assert_not_called()
 
     def test_equipment_filters_and_edit_form_keep_off_page_links(self):
