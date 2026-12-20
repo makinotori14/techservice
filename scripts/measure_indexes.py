@@ -1,6 +1,5 @@
 import argparse
 import json
-import os
 import statistics
 import sys
 import time
@@ -8,12 +7,14 @@ from calendar import monthrange
 from datetime import date
 from pathlib import Path
 
-import psycopg
-from dotenv import load_dotenv
 from psycopg import sql
 from psycopg.rows import dict_row
 
-ROOT = Path(__file__).resolve().parent.parent
+if __package__:
+    from .db import ROOT, admin_connection
+else:
+    from db import ROOT, admin_connection
+
 sys.path.insert(0, str(ROOT))
 
 from app.reports_sql import WORKLOAD_PERIOD  # noqa: E402
@@ -76,15 +77,6 @@ PARTICIPATIONS_PAGE = """
 """
 
 
-def admin_connection():
-    load_dotenv(ROOT / ".env")
-    return psycopg.connect(
-        host=os.getenv("POSTGRES_HOST", "localhost"), port=int(os.getenv("POSTGRES_PORT", "5432")),
-        dbname=os.environ["POSTGRES_DB"], user=os.environ["POSTGRES_USER"],
-        password=os.environ["POSTGRES_PASSWORD"], connect_timeout=5, row_factory=dict_row,
-    )
-
-
 def drop_indexes(conn):
     for name in INDEXES:
         conn.execute(sql.SQL("DROP INDEX public.{}").format(sql.Identifier(name)))
@@ -98,7 +90,7 @@ def explain(conn, statement, params):
             params,
         ).fetchone()["QUERY PLAN"][0]
         times.append(plan["Execution Time"])
-    return statistics.median(times), plan
+    return {"time_ms": statistics.median(times), "plan": plan}
 
 
 def bulk_write(conn):
@@ -149,20 +141,30 @@ def build_cases(conn):
     month_period = {"date_from": first_day, "date_to": first_day.replace(day=monthrange(first_day.year, first_day.month)[1])}
 
     return [
-        ("Q1", "Очередь диспетчера",
-         QUEUE_PAGE,
-         {"status": None, "priority": None, "inventory": "", "limit": PAGE, "offset": 0}),
-        ("Q5 (месяц)", f"Трудозатраты за {first_day:%Y-%m}", WORKLOAD_PERIOD, month_period),
-        ("Q5 (весь период)", f"Трудозатраты за {bounds['first_day']}..{bounds['last_day']}", WORKLOAD_PERIOD, full_period),
-        ("Q2+", f"Мои ремонты: {top_technician['full_name']}",
-         PARTICIPATIONS_PAGE,
-         {"employee_id": top_technician["employee_id"], "role": "TECHNICIAN", "status": None,
-          "date_from": None, "date_to": None, "limit": PAGE, "offset": 0}),
+        {
+            "key": "Q1", "title": "Очередь диспетчера", "statement": QUEUE_PAGE,
+            "params": {"status": None, "priority": None, "inventory": "", "limit": PAGE, "offset": 0},
+        },
+        {
+            "key": "Q5 (месяц)", "title": f"Трудозатраты за {first_day:%Y-%m}",
+            "statement": WORKLOAD_PERIOD, "params": month_period,
+        },
+        {
+            "key": "Q5 (весь период)", "title": f"Трудозатраты за {bounds['first_day']}..{bounds['last_day']}",
+            "statement": WORKLOAD_PERIOD, "params": full_period,
+        },
+        {
+            "key": "Q2+", "title": f"Мои ремонты: {top_technician['full_name']}",
+            "statement": PARTICIPATIONS_PAGE,
+            "params": {
+                "employee_id": top_technician["employee_id"], "role": "TECHNICIAN", "status": None,
+                "date_from": None, "date_to": None, "limit": PAGE, "offset": 0,
+            },
+        },
     ]
 
 
-def build_report(conn, cases, before, after, write_before, write_after, index_sizes, counts):
-    version = conn.execute("SELECT version()").fetchone()["version"]
+def build_report(version, cases, write_before, write_after, index_sizes, counts):
     volume = ", ".join(f"{table}: {count}" for table, count in counts.items())
     lines = [f"""# Замеры индексов
 
@@ -178,9 +180,11 @@ EXPLAIN (ANALYZE, BUFFERS, TIMING OFF, FORMAT JSON), {RUNS} прогонов, м
 
 | Запрос | До | После | Ускорение |
 |---|---:|---:|---:|"""]
-    for (key, _, _, _), (t_before, _), (t_after, _) in zip(cases, before, after):
+    for case in cases:
+        t_before = case["before"]["time_ms"]
+        t_after = case["after"]["time_ms"]
         speedup = t_before / t_after if t_after else 0.0
-        lines.append(f"| {key} | {t_before:.2f} | {t_after:.2f} | ×{speedup:.1f} |")
+        lines.append(f"| {case['key']} | {t_before:.2f} | {t_after:.2f} | ×{speedup:.1f} |")
     overhead = (write_after / write_before - 1.0) * 100.0 if write_before else 0.0
     lines += [f"""
 Стоимость записи (INSERT {WRITE_ROWS} строк repair_works): до {write_before:.1f} мс,
@@ -192,29 +196,32 @@ EXPLAIN (ANALYZE, BUFFERS, TIMING OFF, FORMAT JSON), {RUNS} прогонов, м
 |---|---:|"""]
     lines += [f"| {name} | {size} |" for name, size in index_sizes]
     lines.append("")
-    for heading, results in (("Планы до индексов", before), ("Планы после индексов", after)):
+    for heading, phase in (("Планы до индексов", "before"), ("Планы после индексов", "after")):
         lines += [f"## {heading}", ""]
-        for (key, title, _, _), (_, plan) in zip(cases, results):
-            lines += [f"### {key}: {title}", "", "```json", json.dumps(plan, ensure_ascii=False, indent=2), "```", ""]
+        for case in cases:
+            plan = json.dumps(case[phase]["plan"], ensure_ascii=False, indent=2)
+            lines += [f"### {case['key']}: {case['title']}", "", "```json", plan, "```", ""]
     return "\n".join(lines) + "\n"
 
 
-def main():
+def main(argv=None):
     parser = argparse.ArgumentParser()
     parser.add_argument("--output", default=str(ROOT / "docs" / "index_measurements.md"))
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
 
-    with admin_connection() as conn:
+    with admin_connection(row_factory=dict_row) as conn:
         conn.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
         conn.execute("SET LOCAL TIME ZONE 'UTC'")
         counts = {
-            table: conn.execute(f"SELECT count(*) AS total FROM public.{table}").fetchone()["total"]
+            table: conn.execute(
+                sql.SQL("SELECT count(*) AS total FROM {}").format(sql.Identifier("public", table))
+            ).fetchone()["total"]
             for table in COUNTED_TABLES
         }
         cases = build_cases(conn)
         conn.execute(INDEX_MIGRATION.read_text(encoding="utf-8-sig"))
         for table in ("repair_requests", "repair_works", "request_participants"):
-            conn.execute(f"ANALYZE {table}")
+            conn.execute(sql.SQL("ANALYZE {}").format(sql.Identifier(table)))
         index_sizes = [
             (name, conn.execute(
                 "SELECT pg_size_pretty(pg_relation_size(%s::regclass)) AS size", (name,)
@@ -224,14 +231,17 @@ def main():
 
         with conn.transaction(force_rollback=True):
             drop_indexes(conn)
-            before = [explain(conn, statement, params) for _, _, statement, params in cases]
-        after = [explain(conn, statement, params) for _, _, statement, params in cases]
+            for case in cases:
+                case["before"] = explain(conn, case["statement"], case["params"])
+        for case in cases:
+            case["after"] = explain(conn, case["statement"], case["params"])
 
         with conn.transaction(force_rollback=True):
             drop_indexes(conn)
             write_before = bulk_write(conn)
         write_after = bulk_write(conn)
-        report_text = build_report(conn, cases, before, after, write_before, write_after, index_sizes, counts)
+        version = conn.execute("SELECT version()").fetchone()["version"]
+        report_text = build_report(version, cases, write_before, write_after, index_sizes, counts)
 
     Path(args.output).write_text(report_text, encoding="utf-8")
     print(f"Результаты сохранены: {args.output}")

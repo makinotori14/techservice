@@ -42,6 +42,12 @@ class FakeApi:
     def post(self, path, json=None):
         return self._handle(path, {"json": json})
 
+    def put(self, path, json=None):
+        return self._handle(path, {"json": json})
+
+    def delete(self, path):
+        return self._handle(path, {})
+
     def close(self):
         pass
 

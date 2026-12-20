@@ -4,7 +4,7 @@ import session
 from ui import api_choice, api_list
 
 
-def save_change(api, action, message):
+def save_change(action, message):
     try:
         action()
     except session.ApiError as error:
@@ -12,12 +12,6 @@ def save_change(api, action, message):
     else:
         st.session_state["reference_notice"] = message
         st.rerun()
-
-
-def load_named_records(api, path):
-    key = "reference_" + path.rsplit("/", 1)[-1].replace("-", "_")
-    search = st.text_input("Поиск по названию", key=f"{key}_search").strip()
-    return api_list(api, path, {"search": search}, key)
 
 
 def name_form(key, label, action, max_chars, current=""):
@@ -31,40 +25,39 @@ def name_form(key, label, action, max_chars, current=""):
     return None
 
 
-def select_named_record(records, label, key):
-    if not records:
-        st.info("Справочник пока пуст.")
-        return None, None
-
-    st.dataframe(records, column_order=("name",), column_config={"name": "Название"}, hide_index=True)
-    names = {row["id"]: row["name"] for row in records}
-    selected = st.selectbox(label, names, index=None, format_func=names.get, key=f"{key}_selection")
-    return selected, names.get(selected)
-
-
-def show_departments():
+def show_named_reference(
+    path, form_key, *, selection_label, name_label, action_name, messages, max_chars=120,
+):
+    key = "reference_" + path.replace("-", "_")
+    path = f"/references/{path}"
+    added_message, saved_message, deleted_message = messages
     with session.api_client() as api:
-        records = load_named_records(api, "/references/departments")
-        if records is None:
-            return
-        department_id, current = select_named_record(records, "Подразделение для изменения", "reference_departments")
-        if name := name_form("department_add", "Название подразделения", "Добавить подразделение", 120):
-            save_change(
-                api, lambda: api.post("/references/departments", json={"name": name}),
-                "Подразделение добавлено.",
+        search = st.text_input("Поиск по названию", key=f"{key}_search").strip()
+        records = api_list(api, path, {"search": search}, key)
+        names = {row["id"]: row["name"] for row in records}
+        record_id = None
+        if records:
+            st.dataframe(records, column_order=("name",), column_config={"name": "Название"}, hide_index=True)
+            record_id = st.selectbox(
+                selection_label, names, index=None, format_func=names.get, key=f"{key}_selection",
             )
+        else:
+            st.info("Справочник пока пуст.")
+
+        if name := name_form(f"{form_key}_add", f"Название {name_label}", f"Добавить {action_name}", max_chars):
+            save_change(lambda: api.post(path, json={"name": name}), added_message)
+
+        current = names.get(record_id)
         if current is None:
             return
-        if name := name_form(f"department_edit_{department_id}", "Новое название подразделения", "Сохранить подразделение", 120, current):
-            save_change(
-                api, lambda: api.put(f"/references/departments/{department_id}", json={"name": name}),
-                "Подразделение сохранено.",
-            )
-        if st.button("Удалить подразделение"):
-            save_change(
-                api, lambda: api.delete(f"/references/departments/{department_id}"),
-                "Подразделение удалено.",
-            )
+        record_path = f"{path}/{record_id}"
+        if name := name_form(
+            f"{form_key}_edit_{record_id}", f"Новое название {name_label}",
+            f"Сохранить {action_name}", max_chars, current,
+        ):
+            save_change(lambda: api.put(record_path, json={"name": name}), saved_message)
+        if st.button(f"Удалить {action_name}"):
+            save_change(lambda: api.delete(record_path), deleted_message)
 
 
 def room_form(key, action, current=None):
@@ -94,7 +87,7 @@ def show_rooms():
 
         if location := room_form("room_add", "Добавить кабинет"):
             save_change(
-                api, lambda: api.post("/references/rooms", json={"building": location[0], "room_number": location[1]}),
+                lambda: api.post("/references/rooms", json={"building": location[0], "room_number": location[1]}),
                 "Кабинет добавлен.",
             )
         if not records:
@@ -107,64 +100,14 @@ def show_rooms():
             return
         if location := room_form(f"room_edit_{room_id}", "Сохранить кабинет", rooms[room_id]):
             save_change(
-                api, lambda: api.put(
+                lambda: api.put(
                     f"/references/rooms/{room_id}",
                     json={"building": location[0], "room_number": location[1]},
                 ),
                 "Кабинет сохранён.",
             )
         if st.button("Удалить кабинет"):
-            save_change(api, lambda: api.delete(f"/references/rooms/{room_id}"), "Кабинет удалён.")
-
-
-def show_equipment_types():
-    with session.api_client() as api:
-        records = load_named_records(api, "/references/equipment-types")
-        if records is None:
-            return
-        type_id, current = select_named_record(records, "Вид для изменения", "reference_equipment_types")
-        if name := name_form("type_add", "Название вида", "Добавить вид", 100):
-            save_change(
-                api, lambda: api.post("/references/equipment-types", json={"name": name}),
-                "Вид оборудования добавлен.",
-            )
-        if current is None:
-            return
-        if name := name_form(f"type_edit_{type_id}", "Новое название вида", "Сохранить вид", 100, current):
-            save_change(
-                api, lambda: api.put(f"/references/equipment-types/{type_id}", json={"name": name}),
-                "Вид оборудования сохранён.",
-            )
-        if st.button("Удалить вид"):
-            save_change(
-                api, lambda: api.delete(f"/references/equipment-types/{type_id}"),
-                "Вид оборудования удалён.",
-            )
-
-
-def show_fault_categories():
-    with session.api_client() as api:
-        records = load_named_records(api, "/references/fault-categories")
-        if records is None:
-            return
-        category_id, current = select_named_record(records, "Категория для изменения", "reference_fault_categories")
-        if name := name_form("category_add", "Название категории", "Добавить категорию", 120):
-            save_change(
-                api, lambda: api.post("/references/fault-categories", json={"name": name}),
-                "Категория неисправности добавлена.",
-            )
-        if current is None:
-            return
-        if name := name_form(f"category_edit_{category_id}", "Новое название категории", "Сохранить категорию", 120, current):
-            save_change(
-                api, lambda: api.put(f"/references/fault-categories/{category_id}", json={"name": name}),
-                "Категория неисправности сохранена.",
-            )
-        if st.button("Удалить категорию"):
-            save_change(
-                api, lambda: api.delete(f"/references/fault-categories/{category_id}"),
-                "Категория неисправности удалена.",
-            )
+            save_change(lambda: api.delete(f"/references/rooms/{room_id}"), "Кабинет удалён.")
 
 
 def valid_password(password):
@@ -211,14 +154,14 @@ def employee_form(api, current=None):
     }
     if current:
         save_change(
-            api, lambda: api.put(f"/employees/{current['employee_id']}", json=profile),
+            lambda: api.put(f"/employees/{current['employee_id']}", json=profile),
             "Сотрудник сохранён.",
         )
     elif not email:
         st.error("Укажите почту сотрудника.")
     elif valid_password(password):
         save_change(
-            api, lambda: api.post("/employees", json=dict(profile, email=email, password=password)),
+            lambda: api.post("/employees", json=dict(profile, email=email, password=password)),
             "Сотрудник добавлен.",
         )
 
@@ -272,7 +215,7 @@ def show_employees():
             submitted = st.form_submit_button("Установить новый пароль")
         if submitted and valid_password(password):
             save_change(
-                api, lambda: api.put(f"/employees/{employee_id}/password", json={"password": password}),
+                lambda: api.put(f"/employees/{employee_id}/password", json={"password": password}),
                 "Пароль сотрудника обновлён.",
             )
 
@@ -292,16 +235,28 @@ departments, rooms, types, categories, employees = st.tabs(
 )
 if departments.open:
     with departments:
-        show_departments()
+        show_named_reference(
+            "departments", "department", selection_label="Подразделение для изменения",
+            name_label="подразделения", action_name="подразделение",
+            messages=("Подразделение добавлено.", "Подразделение сохранено.", "Подразделение удалено."),
+        )
 if rooms.open:
     with rooms:
         show_rooms()
 if types.open:
     with types:
-        show_equipment_types()
+        show_named_reference(
+            "equipment-types", "type", selection_label="Вид для изменения",
+            name_label="вида", action_name="вид", max_chars=100,
+            messages=("Вид оборудования добавлен.", "Вид оборудования сохранён.", "Вид оборудования удалён."),
+        )
 if categories.open:
     with categories:
-        show_fault_categories()
+        show_named_reference(
+            "fault-categories", "category", selection_label="Категория для изменения",
+            name_label="категории", action_name="категорию",
+            messages=("Категория неисправности добавлена.", "Категория неисправности сохранена.", "Категория неисправности удалена."),
+        )
 if employees.open:
     with employees:
         show_employees()

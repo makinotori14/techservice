@@ -9,7 +9,7 @@ from streamlit.testing.v1 import AppTest
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "app"))
 
-from api_client import ApiPage
+from api_client import ApiError, ApiPage
 from test_frontend_pages import EMPLOYEE, FakeApi
 
 
@@ -185,6 +185,128 @@ class FrontendPaginationTests(unittest.TestCase):
             page.run()
             self.assertFalse(page.exception)
             self.assertEqual(page.session_state["items_page"], 1)
+
+
+class NamedReferenceTests(unittest.TestCase):
+    references = (
+        ("Подразделения", "/references/departments", "reference_departments", 120),
+        ("Виды оборудования", "/references/equipment-types", "reference_equipment_types", 100),
+        ("Категории неисправностей", "/references/fault-categories", "reference_fault_categories", 120),
+    )
+
+    def test_create_rename_and_delete_named_records(self):
+        for tab, path, key, maximum in self.references:
+            rows = [{"id": 7, "name": "Исходное название"}]
+
+            def records(**kwargs):
+                if "json" not in kwargs:
+                    return collection(rows)(**kwargs)
+                row = {"id": 8, **kwargs["json"]}
+                rows.append(row)
+                return row
+
+            def record(json=None):
+                if json is None:
+                    rows.remove(rows[0])
+                    return None
+                rows[0].update(json)
+                return rows[0]
+
+            api = FakeApi(**{path: records, f"{path}/7": record})
+            with self.subTest(tab=tab), running("references", api, reference_tabs=tab) as (page, http):
+                self.assertFalse(page.exception)
+                self.assertEqual(page.text_input[1].proto.max_chars, maximum)
+                page.text_input[1].set_value("  Новое название  ")
+                next(button for button in page.button if button.label.startswith("Добавить ")).click().run()
+                self.assertFalse(page.exception)
+                self.assertTrue(page.success)
+                self.assertEqual(rows[-1], {"id": 8, "name": "Новое название"})
+
+                page.selectbox(key=f"{key}_selection").set_value(7).run()
+                self.assertEqual(page.text_input[2].value, "Исходное название")
+                self.assertEqual(page.text_input[2].proto.max_chars, maximum)
+                page.text_input[2].set_value("  Изменённое название  ")
+                next(button for button in page.button if button.label.startswith("Сохранить ")).click().run()
+                self.assertFalse(page.exception)
+                self.assertTrue(page.success)
+                self.assertEqual(rows[0]["name"], "Изменённое название")
+
+                next(button for button in page.button if button.label.startswith("Удалить ")).click().run()
+                self.assertFalse(page.exception)
+                self.assertTrue(page.success)
+                self.assertEqual(rows, [{"id": 8, "name": "Новое название"}])
+                writes = [
+                    (url, params) for url, params in api.calls
+                    if "json" in params or url == f"{path}/7"
+                ]
+                self.assertEqual(writes, [
+                    (path, {"json": {"name": "Новое название"}}),
+                    (f"{path}/7", {"json": {"name": "Изменённое название"}}),
+                    (f"{path}/7", {}),
+                ])
+                http.assert_not_called()
+
+    def test_blank_names_do_not_send_changes(self):
+        for tab, path, key, _ in self.references:
+            api = FakeApi(**{path: collection([{"id": 7, "name": "Исходное название"}])})
+            with self.subTest(tab=tab), running("references", api, reference_tabs=tab) as (page, http):
+                page.text_input[1].set_value("   ")
+                next(button for button in page.button if button.label.startswith("Добавить ")).click().run()
+                self.assertFalse(page.exception)
+                self.assertEqual(page.error[0].value, "Укажите название.")
+
+                page.selectbox(key=f"{key}_selection").set_value(7).run()
+                page.text_input[2].set_value("   ")
+                next(button for button in page.button if button.label.startswith("Сохранить ")).click().run()
+                self.assertFalse(page.exception)
+                self.assertEqual(page.error[0].value, "Укажите название.")
+                self.assertFalse(any("json" in params for _, params in api.calls))
+                http.assert_not_called()
+
+    def test_failed_changes_show_error_without_success(self):
+        for tab, path, key, _ in self.references:
+            for action in ("Добавить ", "Сохранить ", "Удалить "):
+                def records(**kwargs):
+                    if "json" in kwargs:
+                        raise ApiError("Изменение отклонено.", status_code=409)
+                    return collection([{"id": 7, "name": "Исходное название"}])(**kwargs)
+
+                def reject(**kwargs):
+                    raise ApiError("Изменение отклонено.", status_code=409)
+
+                api = FakeApi(**{path: records, f"{path}/7": reject})
+                with self.subTest(tab=tab, action=action), running("references", api, reference_tabs=tab) as (page, http):
+                    if action == "Добавить ":
+                        page.text_input[1].set_value("Новое название")
+                    else:
+                        page.selectbox(key=f"{key}_selection").set_value(7).run()
+                        if action == "Сохранить ":
+                            page.text_input[2].set_value("Новое название")
+                    next(button for button in page.button if button.label.startswith(action)).click().run()
+                    self.assertFalse(page.exception)
+                    self.assertEqual(page.error[0].value, "Изменение отклонено.")
+                    self.assertFalse(page.success)
+                    http.assert_not_called()
+
+    def test_empty_reference_keeps_creation_available(self):
+        for tab, path, _, maximum in self.references:
+            api = FakeApi(**{path: collection([])})
+            with self.subTest(tab=tab), running("references", api, reference_tabs=tab) as (page, http):
+                self.assertFalse(page.exception)
+                self.assertEqual(page.info[0].value, "Справочник пока пуст.")
+                self.assertEqual(page.text_input[1].proto.max_chars, maximum)
+                self.assertTrue(any(button.label.startswith("Добавить ") for button in page.button))
+                self.assertFalse(any(button.label.startswith(("Сохранить ", "Удалить ")) for button in page.button))
+                http.assert_not_called()
+
+    def test_non_dispatcher_cannot_open_references(self):
+        api = FakeApi()
+        with running("references", api, employee=dict(EMPLOYEE, can_assign=False)) as (page, http):
+            self.assertFalse(page.exception)
+            self.assertTrue(page.error)
+            self.assertFalse(page.text_input)
+            self.assertFalse(api.calls)
+            http.assert_not_called()
 
 
 if __name__ == "__main__":

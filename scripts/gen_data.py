@@ -1,16 +1,17 @@
 import argparse
-import os
 import random
 from datetime import datetime, timedelta, timezone
 from math import ceil
-from pathlib import Path
 
 import bcrypt
-import psycopg
-from dotenv import load_dotenv
 from faker import Faker
+from psycopg import sql
 
-ROOT = Path(__file__).resolve().parent.parent
+if __package__:
+    from .db import ROOT, admin_connection
+else:
+    from db import ROOT, admin_connection
+
 INSERTS = {
     path.stem.removeprefix("insert_"): path.read_text(encoding="utf-8")
     for path in (ROOT / "sql/data").glob("insert_*.sql")
@@ -43,15 +44,14 @@ CONCLUSIONS = {
     "SUCCESS": "Неисправность устранена, оборудование исправно.",
     "FAILURE": "Устранить неисправность не удалось, требуется замена оборудования.",
 }
-
-
-def admin_connection():
-    load_dotenv(ROOT / ".env")
-    return psycopg.connect(
-        host=os.getenv("POSTGRES_HOST", "localhost"), port=int(os.getenv("POSTGRES_PORT", "5432")),
-        dbname=os.environ["POSTGRES_DB"], user=os.environ["POSTGRES_USER"],
-        password=os.environ["POSTGRES_PASSWORD"], connect_timeout=5,
-    )
+COPY_COLUMNS = {
+    "equipment": ("inventory_number", "equipment_type_id", "room_id", "model_name", "is_active"),
+    "repair_requests": ("equipment_id", "fault_category_id", "description", "priority", "status", "created_at"),
+    "request_participants": ("request_id", "role_in_request", "employee_id", "recorded_at"),
+    "repair_works": ("request_id", "work_kind", "description", "duration_minutes", "recorded_at"),
+    "repair_results": ("request_id", "outcome", "conclusion", "completed_at"),
+    "request_status_history": ("request_id", "from_status", "to_status", "actor_id", "changed_at"),
+}
 
 
 def insert(conn, query_name, **values):
@@ -90,7 +90,12 @@ def create_employees(conn, fake, departments, demo):
     technician_end = 15 if demo else 20
     password_hash = bcrypt.hashpw(b"demo123" if demo else b"big123", bcrypt.gensalt()).decode()
     for i in range(60 if demo else 100):
-        kind = "disp" if i < 5 else "tech" if i < technician_end else "empl"
+        if i < 5:
+            kind = "disp"
+        elif i < technician_end:
+            kind = "tech"
+        else:
+            kind = "empl"
         email = f"employee{i + 1}@demo.example" if demo else f"big-{kind}{i + 1:03d}@big.example"
         employees.append(insert(
             conn, "employee",
@@ -101,8 +106,8 @@ def create_employees(conn, fake, departments, demo):
     return employees
 
 
-def generate_meta(rng, equipment_count, types, faults, employees, demo=False):
-    equipment, requests = [], []
+def generate_rows(rng, equipment_count, types, faults, rooms, employees, demo=False):
+    data = {table: [] for table in COPY_COLUMNS}
     start = datetime(2026, 1, 1, tzinfo=timezone.utc) if demo else SEED_DATE
     span = 243 * 86400 if demo else int((END_DATE - SEED_DATE).total_seconds()) - 220 * 86400
     for index in range(equipment_count):
@@ -124,18 +129,25 @@ def generate_meta(rng, equipment_count, types, faults, employees, demo=False):
                 status = rng.choices(
                     ("CLOSED", "CANCELLED", "NEW", "ASSIGNED", "IN_PROGRESS"), weights=(60, 12, 15, 8, 5),
                 )[0]
-            request = {
-                "eq_index": index, "fault_id": fault_id, "description": rng.choice(descriptions),
-                "priority": rng.choices(("LOW", "MEDIUM", "HIGH"), weights=(20, 55, 25))[0],
-                "status": status, "created_at": created_at, "reporter": rng.randrange(len(employees)),
-                "works": [], "result": None,
-                "cancelled_at": created_at + timedelta(hours=1) if status == "CANCELLED" else None,
-            }
+            description = rng.choice(descriptions)
+            priority = rng.choices(("LOW", "MEDIUM", "HIGH"), weights=(20, 55, 25))[0]
+            reporter = employees[rng.randrange(len(employees))]
+            request_index = len(data["repair_requests"])
+            # Индексы оборудования и заявок заменяются на ID после COPY.
+            data["repair_requests"].append((index, fault_id, description, priority, status, created_at))
+            data["request_participants"].append((request_index, "REPORTER", reporter, created_at))
+            if status == "CANCELLED":
+                data["request_status_history"].append((
+                    request_index, "NEW", "CANCELLED", reporter, created_at + timedelta(hours=1),
+                ))
             if status not in ("NEW", "CANCELLED"):
-                request["dispatcher"] = rng.randrange(5)
-                request["technician"] = rng.randrange(5, 15 if demo else 20)
+                dispatcher = employees[rng.randrange(5)]
+                technician = employees[rng.randrange(5, 15 if demo else 20)]
                 recorded_at = created_at + timedelta(hours=rng.randint(1, 8))
-                request["assigned_at"] = recorded_at
+                data["request_participants"].extend((
+                    (request_index, "TECHNICIAN", technician, recorded_at),
+                    (request_index, "DISPATCHER", dispatcher, recorded_at),
+                ))
                 kinds = []
                 if status == "IN_PROGRESS":
                     kinds = ["DIAGNOSTICS"] + (["REPAIR"] if rng.random() < 0.5 else [])
@@ -146,67 +158,57 @@ def generate_meta(rng, equipment_count, types, faults, employees, demo=False):
                 for kind in kinds:
                     duration = rng.randint(15, 240)
                     recorded_at += timedelta(minutes=duration)
-                    request["works"].append((kind, rng.choice(WORK_TEXTS[kind]), duration, recorded_at))
+                    data["repair_works"].append((
+                        request_index, kind, rng.choice(WORK_TEXTS[kind]), duration, recorded_at,
+                    ))
                 if status == "CLOSED":
                     outcome = rng.choices(("SUCCESS", "FAILURE"), weights=(75, 25))[0]
-                    request["result"] = (
-                        outcome, CONCLUSIONS[outcome], recorded_at + timedelta(minutes=rng.randint(5, 120)),
-                    )
-            requests.append(request)
+                    data["repair_results"].append((
+                        request_index, outcome, CONCLUSIONS[outcome],
+                        recorded_at + timedelta(minutes=rng.randint(5, 120)),
+                    ))
             created_at += timedelta(days=7 if demo else rng.randint(5, 35))
-        equipment.append((inventory, type_id, room, model, active))
-    return equipment, requests
+        data["equipment"].append((inventory, type_id, rooms[room], model, active))
+    return data
 
 
-def copy_rows(cur, target, rows):
-    with cur.copy(f"COPY {target} FROM STDIN") as copy:
+def copy_rows(cur, table, rows):
+    statement = sql.SQL("COPY {} ({}) FROM STDIN").format(
+        sql.Identifier(table),
+        sql.SQL(", ").join(sql.Identifier(column) for column in COPY_COLUMNS[table]),
+    )
+    with cur.copy(statement) as copy:
         for row in rows:
             copy.write_row(row)
 
 
-def save_data(conn, equipment, requests, rooms, employees, demo):
+def save_data(conn, data):
     with conn.cursor() as cur:
-        copy_rows(cur, "equipment (inventory_number, equipment_type_id, room_id, model_name, is_active)", (
-            (inventory, type_id, rooms[room], model, active)
-            for inventory, type_id, room, model, active in equipment
-        ))
+        copy_rows(cur, "equipment", data["equipment"])
         equipment_ids = [row[0] for row in cur.execute(
-            "SELECT equipment_id FROM equipment WHERE inventory_number LIKE %s ORDER BY equipment_id",
-            ("DEMO-%" if demo else "BIG-%",),
+            "SELECT equipment_id FROM equipment WHERE inventory_number = ANY(%s) ORDER BY equipment_id",
+            ([row[0] for row in data["equipment"]],),
         )]
-        last_id = cur.execute("SELECT COALESCE(MAX(request_id), 0) FROM repair_requests").fetchone()[0]
-        copy_rows(cur, "repair_requests (equipment_id, fault_category_id, description, priority, status, created_at)", (
-            (equipment_ids[r["eq_index"]], r["fault_id"], r["description"], r["priority"], r["status"], r["created_at"])
-            for r in requests
+        copy_rows(cur, "repair_requests", (
+            (equipment_ids[index], *fields) for index, *fields in data["repair_requests"]
         ))
         request_ids = [row[0] for row in cur.execute(
-            "SELECT request_id FROM repair_requests WHERE request_id > %s ORDER BY request_id", (last_id,),
+            "SELECT request_id FROM repair_requests WHERE equipment_id = ANY(%s) ORDER BY request_id",
+            (equipment_ids,),
         )]
-        for role, field, timestamp in (
-            ("REPORTER", "reporter", "created_at"),
-            ("TECHNICIAN", "technician", "assigned_at"),
-            ("DISPATCHER", "dispatcher", "assigned_at"),
+        # Исторические отмены загружаются явно: COPY не вызывает UPDATE-триггер истории.
+        for table in (
+            "request_participants", "repair_works", "repair_results", "request_status_history",
         ):
-            copy_rows(cur, "request_participants (request_id, role_in_request, employee_id, recorded_at)", (
-                (request_id, role, employees[r[field]], r[timestamp])
-                for r, request_id in zip(requests, request_ids) if field in r
+            copy_rows(cur, table, (
+                (request_ids[index], *fields) for index, *fields in data[table]
             ))
-        copy_rows(cur, "repair_works (request_id, work_kind, description, duration_minutes, recorded_at)", (
-            (request_id, *work) for r, request_id in zip(requests, request_ids) for work in r["works"]
-        ))
-        copy_rows(cur, "repair_results (request_id, outcome, conclusion, completed_at)", (
-            (request_id, *r["result"]) for r, request_id in zip(requests, request_ids) if r["result"]
-        ))
-        # Загрузка в итоговом статусе не вызывает UPDATE-триггер истории.
-        copy_rows(cur, "request_status_history (request_id, from_status, to_status, actor_id, changed_at)", (
-            (request_id, "NEW", "CANCELLED", employees[r["reporter"]], r["cancelled_at"])
-            for r, request_id in zip(requests, request_ids) if r["cancelled_at"]
-        ))
 
 
 def generate(mode, requests=None, seed=None):
     demo = mode == "demo"
-    seed = (42 if demo else 2026) if seed is None else seed
+    if seed is None:
+        seed = 42 if demo else 2026
     fake = Faker("ru_RU")
     fake.seed_instance(seed)
     with admin_connection() as conn:
@@ -221,10 +223,10 @@ def generate(mode, requests=None, seed=None):
         departments, rooms, types, faults = references(conn, demo)
         employees = create_employees(conn, fake, departments, demo)
         equipment_count = 200 if demo else ceil((requests or 100_000) / 4)
-        equipment, request_rows = generate_meta(random.Random(seed), equipment_count, types, faults, employees, demo)
-        save_data(conn, equipment, request_rows, rooms, employees, demo)
+        data = generate_rows(random.Random(seed), equipment_count, types, faults, rooms, employees, demo)
+        save_data(conn, data)
         conn.execute("SELECT public.refresh_category_summary()")
-    print(f"{mode}: {len(employees)} сотрудников, {len(equipment)} оборудования, {len(request_rows)} заявок.")
+    print(f"{mode}: {len(employees)} сотрудников, {len(data['equipment'])} оборудования, {len(data['repair_requests'])} заявок.")
     print("employee1@demo.example … employee60@demo.example; пароль: demo123" if demo else
           "big-disp001@big.example … ; пароль: big123")
 

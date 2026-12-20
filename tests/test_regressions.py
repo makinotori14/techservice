@@ -16,37 +16,49 @@ from psycopg.rows import dict_row, tuple_row
 
 from app.reports_sql import MONTHLY_FLOW
 from app.request_import import CsvRow, import_requests
-from scripts import gen_data
+from scripts import db, gen_data
 
 
 class BenchmarkMetadataTests(unittest.TestCase):
     @staticmethod
     def generate():
-        return gen_data.generate_meta(
+        return gen_data.generate_rows(
             random.Random(2026), 1000,
-            [(1, ("Модель",))], [(1, ("Неисправность",))], list(range(100)),
+            [(1, ("Модель",))], [(1, ("Неисправность",))], list(range(30)), list(range(100)),
         )
 
     def test_status_matches_works_and_result(self):
-        _, requests = self.generate()
+        data = self.generate()
+        requests = data["repair_requests"]
+        works = {row[0] for row in data["repair_works"]}
+        results = {row[0] for row in data["repair_results"]}
+        participants = {}
+        for request_id, role, _, _ in data["request_participants"]:
+            participants.setdefault(request_id, set()).add(role)
         self.assertEqual(
-            {row["status"] for row in requests},
+            {row[4] for row in requests},
             {"NEW", "ASSIGNED", "IN_PROGRESS", "CLOSED", "CANCELLED"},
         )
-        for row in requests:
-            with self.subTest(status=row["status"], equipment=row["eq_index"]):
-                self.assertEqual(bool(row["works"]), row["status"] in ("IN_PROGRESS", "CLOSED"))
-                self.assertEqual(row["result"] is not None, row["status"] == "CLOSED")
-                self.assertEqual("assigned_at" in row, row["status"] in ("ASSIGNED", "IN_PROGRESS", "CLOSED"))
+        for request_id, row in enumerate(requests):
+            status = row[4]
+            with self.subTest(status=status, equipment=row[0]):
+                self.assertEqual(request_id in works, status in ("IN_PROGRESS", "CLOSED"))
+                self.assertEqual(request_id in results, status == "CLOSED")
+                roles = {"REPORTER"}
+                if status in ("ASSIGNED", "IN_PROGRESS", "CLOSED"):
+                    roles.update(("DISPATCHER", "TECHNICIAN"))
+                self.assertEqual(participants[request_id], roles)
 
     def test_cancellation_has_date_and_precedes_next_request(self):
-        _, requests = self.generate()
+        data = self.generate()
+        requests = data["repair_requests"]
+        cancellations = {row[0]: row[4] for row in data["request_status_history"]}
         for index, row in enumerate(requests):
-            self.assertEqual(row["cancelled_at"] is not None, row["status"] == "CANCELLED")
-            if row["cancelled_at"] is not None:
-                self.assertGreater(row["cancelled_at"], row["created_at"])
-                if index + 1 < len(requests) and requests[index + 1]["eq_index"] == row["eq_index"]:
-                    self.assertLess(row["cancelled_at"], requests[index + 1]["created_at"])
+            self.assertEqual(index in cancellations, row[4] == "CANCELLED")
+            if index in cancellations:
+                self.assertGreater(cancellations[index], row[5])
+                if index + 1 < len(requests) and requests[index + 1][0] == row[0]:
+                    self.assertLess(cancellations[index], requests[index + 1][5])
 
     def test_fixed_seed_is_reproducible(self):
         self.assertEqual(self.generate(), self.generate())
@@ -326,9 +338,9 @@ class DatabaseRegressionTests(unittest.TestCase):
             "POSTGRES_PASSWORD": "unused_by_patched_connect",
         }
         with (
-            patch.dict(os.environ, settings), patch.object(gen_data, "load_dotenv"),
+            patch.dict(os.environ, settings), patch.object(db, "load_dotenv"),
             patch.object(connection, "row_factory", tuple_row),
-            patch.object(gen_data.psycopg, "connect", side_effect=connect), redirect_stdout(io.StringIO()),
+            patch.object(db.psycopg, "connect", side_effect=connect), redirect_stdout(io.StringIO()),
         ):
             gen_data.generate(*args)
 
