@@ -69,7 +69,8 @@ class MeasureIndexesTests(unittest.TestCase):
         self.assertEqual(cases[3]["params"]["employee_id"], 7)
         self.assertEqual(cases[3]["params"]["role"], "TECHNICIAN")
         for case in (cases[0], cases[3]):
-            self.assertIn(measure_indexes.REQUEST_DETAILS, case["statement"])
+            self.assertIn("technician.full_name AS technician", case["statement"])
+            self.assertIn("result.outcome, result.conclusion", case["statement"])
             self.assertEqual(case["params"]["limit"], 20)
             self.assertEqual(case["params"]["offset"], 0)
 

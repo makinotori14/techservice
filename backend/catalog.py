@@ -1,3 +1,4 @@
+from pathlib import Path
 from typing import Annotated
 
 import bcrypt
@@ -14,32 +15,23 @@ from backend.schemas import (
 
 
 router = APIRouter(tags=["Оборудование и справочники"])
-EQUIPMENT_SELECT = """
-    SELECT e.equipment_id, e.inventory_number, e.model_name, e.equipment_type_id,
-           e.room_id, e.is_active, t.name AS equipment_type, r.building, r.room_number
-    FROM equipment e
-    JOIN equipment_types t ON t.equipment_type_id = e.equipment_type_id
-    JOIN rooms r ON r.room_id = e.room_id
-"""
+SQL_DIR = Path(__file__).resolve().parent.parent / "sql" / "catalog"
+EQUIPMENT_LIST = (SQL_DIR / "equipment_list.sql").read_text(encoding="utf-8")
+EQUIPMENT_DETAIL = (SQL_DIR / "equipment_detail.sql").read_text(encoding="utf-8")
+EMPLOYEE_LIST = (SQL_DIR / "employee_list.sql").read_text(encoding="utf-8")
 
 
 @router.get("/equipment", response_model=Page[Equipment])
 def list_equipment(db: Db, employee: CurrentEmployee, filters: Annotated[EquipmentFilters, Query()]):
     return paginate(
-        db, EQUIPMENT_SELECT + """
-        WHERE (%(equipment_type_id)s::bigint IS NULL OR e.equipment_type_id = %(equipment_type_id)s)
-          AND (%(is_active)s::boolean IS NULL OR e.is_active = %(is_active)s)
-          AND (strpos(lower(e.inventory_number), lower(%(search)s)) > 0
-               OR strpos(lower(e.model_name), lower(%(search)s)) > 0)
-        """,
-        filters.model_dump(), filters,
+        db, EQUIPMENT_LIST, filters.model_dump(), filters,
         f"{filters.sort_by} {filters.direction.upper()}, equipment_id {filters.direction.upper()}",
     )
 
 
 @router.get("/equipment/{equipment_id}", response_model=Equipment)
 def get_equipment(equipment_id: Id, db: Db, employee: CurrentEmployee):
-    return required(db.execute(EQUIPMENT_SELECT + " WHERE e.equipment_id = %s", (equipment_id,)).fetchone())
+    return required(db.execute(EQUIPMENT_DETAIL, (equipment_id,)).fetchone())
 
 
 @router.post("/equipment", response_model=Equipment, status_code=201)
@@ -149,12 +141,7 @@ def delete_room(room_id: Id, db: Db, employee: DispatcherWriter):
 @router.get("/employees", response_model=Page[Employee], tags=["Сотрудники"])
 def list_employees(db: Db, employee: Dispatcher, filters: Annotated[EmployeeFilters, Query()]):
     return paginate(
-        db, f"""SELECT {EMPLOYEE_COLUMNS} FROM employees
-        WHERE (%(is_active)s::boolean IS NULL OR is_active = %(is_active)s)
-          AND (%(can_repair)s::boolean IS NULL OR can_repair = %(can_repair)s)
-          AND (strpos(lower(full_name), lower(%(search)s)) > 0
-               OR strpos(lower(email), lower(%(search)s)) > 0)""",
-        filters.model_dump(), filters, "full_name, employee_id",
+        db, EMPLOYEE_LIST, filters.model_dump(), filters, "full_name, employee_id",
     )
 
 

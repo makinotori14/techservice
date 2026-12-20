@@ -16,6 +16,7 @@ INSERTS = {
     path.stem.removeprefix("insert_"): path.read_text(encoding="utf-8")
     for path in (ROOT / "sql/data").glob("insert_*.sql")
 }
+DELETE_BENCHMARK = (ROOT / "sql" / "data" / "delete_benchmark.sql").read_text(encoding="utf-8")
 SEED_DATE = datetime(2025, 1, 6, tzinfo=timezone.utc)
 END_DATE = datetime(2026, 11, 20, tzinfo=timezone.utc)
 DEPARTMENTS = ("ИТ-служба", "Бухгалтерия", "Отдел кадров", "Маркетинг", "Логистика")
@@ -213,13 +214,7 @@ def generate(mode, requests=None, seed=None):
     fake.seed_instance(seed)
     with admin_connection() as conn:
         if not demo:
-            conn.execute("""
-                DELETE FROM repair_requests WHERE equipment_id IN (
-                    SELECT equipment_id FROM equipment WHERE inventory_number LIKE 'BIG-%'
-                )
-            """)
-            conn.execute("DELETE FROM equipment WHERE inventory_number LIKE 'BIG-%'")
-            conn.execute("DELETE FROM employees WHERE email LIKE '%@big.example'")
+            conn.execute(DELETE_BENCHMARK)
         departments, rooms, types, faults = references(conn, demo)
         employees = create_employees(conn, fake, departments, demo)
         equipment_count = 200 if demo else ceil((requests or 100_000) / 4)

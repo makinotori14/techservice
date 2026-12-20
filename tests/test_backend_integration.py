@@ -191,6 +191,44 @@ class BackendIntegrationTests(unittest.TestCase):
         self.login(self.technician_email)
         self.assertEqual(self.client.get("/repairs").status_code, 200)
 
+    def test_equipment_report_with_and_without_active_request(self):
+        for requested in (False, True):
+            if requested:
+                self.create_request()
+            for has_active_request in (False, True):
+                with self.subTest(requested=requested, has_active_request=has_active_request):
+                    response = self.client.get("/reports/equipment", params={
+                        "search": self.inventory, "has_active_request": has_active_request,
+                    })
+                    self.assertEqual(response.status_code, 200, response.text)
+                    expected = int(requested == has_active_request)
+                    self.assertEqual(response.json()["total"], expected)
+                    self.assertEqual(len(response.json()["items"]), expected)
+                    if expected:
+                        self.assertEqual(response.json()["items"][0]["inventory_number"], self.inventory)
+
+    def test_catalog_filters_and_literal_search(self):
+        for search, active, expected in (
+            (self.inventory.lower(), True, 1),
+            (self.inventory, False, 0),
+            ("O'Brien", True, 0),
+        ):
+            with self.subTest(search=search, active=active):
+                response = self.client.get("/equipment", params={
+                    "search": search, "is_active": active, "equipment_type_id": self.equipment_type,
+                })
+                self.assertEqual(response.status_code, 200, response.text)
+                self.assertEqual(response.json()["total"], expected)
+                if expected:
+                    self.assertEqual(response.json()["items"][0]["equipment_id"], self.equipment)
+        self.login(self.dispatcher_email)
+        response = self.client.get("/employees", params={
+            "search": self.suffix, "can_repair": True, "is_active": True, "page_size": 1,
+        })
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()["total"], 1)
+        self.assertEqual(response.json()["items"][0]["employee_id"], self.technician)
+
     def session_token(self):
         response = self.client.post("/auth/login", json={"email": self.reporter_email, "password": self.password})
         self.assertEqual(response.status_code, 200, response.text)
