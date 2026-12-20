@@ -74,6 +74,29 @@ class PrivilegeTests(unittest.TestCase):
         with self.assertRaises(psycopg.errors.InsufficientPrivilege), self.conn.transaction():
             self.conn.execute(statement, params)
 
+    def test_application_functions_grant_execute_to_app_but_not_public(self):
+        signatures = (
+            "public.create_request(bigint,bigint,bigint,text,varchar)",
+            "public.create_request_as(bigint,bigint,bigint,bigint,text,varchar)",
+            "public.assign_request(bigint,bigint,bigint)",
+            "public.cancel_request(bigint,bigint)",
+            "public.add_repair_work(bigint,bigint,varchar,text,integer)",
+            "public.complete_request(bigint,bigint,varchar,text)",
+            "public.refresh_category_summary()",
+        )
+        for signature in signatures:
+            with self.subTest(function=signature):
+                # Вызов от приложения проходит и при случайной выдаче EXECUTE роли PUBLIC.
+                app_can_execute, public_can_execute = self.conn.execute(
+                    """
+                    SELECT has_function_privilege(current_user, %s::regprocedure, 'EXECUTE'),
+                           has_function_privilege('public', %s::regprocedure, 'EXECUTE')
+                    """,
+                    (signature, signature),
+                ).fetchone()
+                self.assertTrue(app_can_execute)
+                self.assertFalse(public_can_execute, "У PUBLIC есть EXECUTE")
+
     def test_direct_write_to_requests_denied(self):
         equipment = self.create_equipment()
         # Заявитель хранится в request_participants, а не в repair_requests:
