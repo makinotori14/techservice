@@ -72,8 +72,8 @@ python -m pip install -r requirements.txt
 ```
 
 Полный набор тестов требует отдельной подготовленной БД с пустыми основными таблицами и сегментом `test` в имени.
-Укажите подключения к одной и той же тестовой БД: ограниченную роль приложения и администратора.
-Пароли задавайте локально или через `pgpass`.
+Для изоляции используйте отдельное имя Compose-проекта, собственный том и свободные порты. Подготовьте схему командой `docker compose run --rm --build setup` в этом проекте и запускайте тесты до загрузки демоданных.
+Укажите `TEST_DATABASE_URL` для ограниченной роли приложения и `TEST_DATABASE_ADMIN_URL` для администратора той же БД. Используйте её фактический порт. Пароли задавайте локально или через `pgpass`.
 
 ```bash
 export TEST_DATABASE_URL='postgresql://test_app@127.0.0.1:5432/techservice_test'
@@ -81,21 +81,17 @@ export TEST_DATABASE_ADMIN_URL='postgresql://test_admin@127.0.0.1:5432/techservi
 python -m unittest discover -s tests -v
 ```
 
-Без этих переменных интеграционные проверки пропускаются. Рабочую БД для тестов не используйте.
+Для полного `unittest discover` нужны обе переменные. При отсутствии `TEST_DATABASE_URL` проверки интеграции и прав завершаются ошибками настройки, а часть тестов с явным условием пропуска помечается как `skipped`. Рабочую БД для тестов не используйте.
 [Проверка транзакций](docs/transactions.md) демонстрирует успех, откат и конкурентное назначение.
 
 Большой набор и замеры — только на отдельной подготовленной БД, задав её подключение через `POSTGRES_*` и `APP_DB_*`:
 
 ```bash
 python scripts/gen_data.py --mode benchmark --requests 100000
-python scripts/measure_indexes.py
+python scripts/measure_indexes.py --output ../techservice-index-measurements-local.md
 ```
 
-Миграции существующей БД находятся в `sql/updates/`. Например, добавление индексов без удаления данных:
-
-```bash
-docker compose exec -T postgres sh -c 'psql -v ON_ERROR_STOP=1 -1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"' < sql/updates/analytics_indexes.sql
-```
+[Миграции существующей БД](docs/migrations.md) описывают предпосылки, запуск, проверку и границы поддержки старых схем.
 
 ## Материалы по ТЗ
 
