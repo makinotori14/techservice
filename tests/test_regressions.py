@@ -19,6 +19,9 @@ from backend.request_import import CsvRow, import_requests
 from scripts import db, gen_data
 
 
+PRIORITY_UPDATE = Path(__file__).resolve().parent.parent / "sql/updates/request_priority_default.sql"
+
+
 class BenchmarkMetadataTests(unittest.TestCase):
     @staticmethod
     def generate():
@@ -115,14 +118,17 @@ class DatabaseRegressionTests(unittest.TestCase):
             (f"Тестовая категория {self.suffix}",),
         ).fetchone()["fault_category_id"]
 
-    def create_request(self, created_at, status="NEW", terminal_at=None):
-        equipment = self.conn.execute(
+    def create_equipment(self):
+        return self.conn.execute(
             """
             INSERT INTO equipment (inventory_number, equipment_type_id, room_id, model_name)
             VALUES (%s, %s, %s, 'Модель') RETURNING equipment_id
             """,
             (f"TEST-{uuid4().hex}", self.equipment_type, self.room),
         ).fetchone()["equipment_id"]
+
+    def create_request(self, created_at, status="NEW", terminal_at=None):
+        equipment = self.create_equipment()
         request = self.conn.execute(
             """
             INSERT INTO repair_requests (equipment_id, fault_category_id, description, status, created_at)
@@ -163,7 +169,7 @@ class DatabaseRegressionTests(unittest.TestCase):
         finally:
             self.conn.execute("RESET ROLE")
 
-    def assert_priority_uses_column_default(self):
+    def create_reporter(self):
         department = self.conn.execute(
             "INSERT INTO departments (name) VALUES (%s) RETURNING department_id",
             (f"Отдел {self.suffix}",),
@@ -176,18 +182,17 @@ class DatabaseRegressionTests(unittest.TestCase):
             (department, f"{self.suffix}@test.example", bcrypt.hashpw(b"test", bcrypt.gensalt()).decode("ascii")),
         ).fetchone()["employee_id"]
 
+        return department, reporter
+
+    def assert_priority_uses_column_default(self):
+        _, reporter = self.create_reporter()
+
         # Изменяем DEFAULT только в тестовой транзакции. Если функция
         # захардкодит MEDIUM, случаи без приоритета больше не пройдут.
         self.conn.execute("ALTER TABLE repair_requests ALTER COLUMN priority SET DEFAULT 'LOW'")
         for priority_args, expected in (((), "LOW"), ((None,), "LOW"), (("HIGH",), "HIGH"), (("MEDIUM",), "MEDIUM")):
             with self.subTest(priority_args=priority_args):
-                equipment = self.conn.execute(
-                    """
-                    INSERT INTO equipment (inventory_number, equipment_type_id, room_id, model_name)
-                    VALUES (%s, %s, %s, 'Модель') RETURNING equipment_id
-                    """,
-                    (f"TEST-{uuid4().hex}", self.equipment_type, self.room),
-                ).fetchone()["equipment_id"]
+                equipment = self.create_equipment()
                 params = (reporter, equipment, self.category, "Неисправность") + priority_args
                 statement = sql.SQL("SELECT public.create_request({}) AS request_id").format(
                     sql.SQL(", ").join(sql.Placeholder() for _ in params)
@@ -236,20 +241,92 @@ class DatabaseRegressionTests(unittest.TestCase):
         finally:
             self.conn.execute("RESET ROLE")
 
-    def test_priority_function_update_preserves_data_and_permissions(self):
+    def assert_priority_update_preserves_data_and_permissions(self):
         self.create_request("2100-01-01")
-        before = self.conn.execute("SELECT * FROM repair_requests ORDER BY request_id").fetchall()
+        data_sql = "SELECT * FROM repair_requests ORDER BY request_id"
+        before = self.conn.execute(data_sql).fetchall()
         metadata_sql = """
             SELECT oid, proowner, proacl::text, prosecdef, proconfig
             FROM pg_proc
-            WHERE oid = 'public.create_request(bigint,bigint,bigint,text,character varying)'::regprocedure
+            WHERE oid = 'public.create_request(bigint,bigint,bigint,text,varchar)'::regprocedure
         """
         metadata = self.conn.execute(metadata_sql).fetchone()
-        update = Path(__file__).resolve().parent.parent / "sql" / "updates" / "request_priority_default.sql"
-        self.conn.execute(update.read_text(encoding="utf-8-sig"))
-        self.assertEqual(self.conn.execute(metadata_sql).fetchone(), metadata)
-        self.assertEqual(self.conn.execute("SELECT * FROM repair_requests ORDER BY request_id").fetchall(), before)
+        self.assertTrue(metadata["prosecdef"])
+        self.assertEqual(metadata["proconfig"], ["search_path=public, pg_temp"])
+        update = PRIORITY_UPDATE.read_text(encoding="utf-8-sig")
+        for _ in range(2):
+            self.conn.execute(update)
+            self.assertEqual(self.conn.execute(metadata_sql).fetchone(), metadata)
+            self.assertEqual(self.conn.execute(data_sql).fetchall(), before)
         self.assert_priority_uses_column_default()
+
+    def test_priority_function_update_preserves_data_and_permissions(self):
+        self.assert_priority_update_preserves_data_and_permissions()
+
+    def test_priority_function_update_supports_schema_before_import(self):
+        self.conn.execute("DROP FUNCTION public.create_request_as(bigint, bigint, bigint, bigint, text, varchar)")
+        self.assert_priority_update_preserves_data_and_permissions()
+
+    def test_priority_function_update_requires_existing_function(self):
+        self.conn.execute("DROP FUNCTION public.create_request(bigint, bigint, bigint, text, varchar)")
+        with self.assertRaisesRegex(psycopg.errors.UndefinedFunction, "public.create_request"), self.conn.transaction():
+            self.conn.execute(PRIORITY_UPDATE.read_text(encoding="utf-8-sig"))
+
+    def cleanup_creation_lock_fixture(self, department, reporter, equipment):
+        self.conn.rollback()
+        with self.conn.transaction():
+            for table, field, key in (
+                ("equipment", "equipment_id", equipment),
+                ("employees", "employee_id", reporter),
+                ("fault_categories", "fault_category_id", self.category),
+                ("equipment_types", "equipment_type_id", self.equipment_type),
+                ("rooms", "room_id", self.room),
+                ("departments", "department_id", department),
+            ):
+                self.conn.execute(sql.SQL("DELETE FROM {} WHERE {} = %s").format(
+                    sql.Identifier(table), sql.Identifier(field)
+                ), (key,))
+            self.conn.execute(
+                "DELETE FROM audit_log WHERE table_name = 'employees' AND record_id = %s", (reporter,)
+            )
+
+    def test_priority_function_update_keeps_shared_creation_path(self):
+        department, reporter = self.create_reporter()
+        equipment = self.create_equipment()
+        # Второе соединение должно видеть строки, чтобы взять блокировки.
+        self.conn.commit()
+        self.addCleanup(self.cleanup_creation_lock_fixture, department, reporter, equipment)
+
+        self.conn.execute("SET LOCAL statement_timeout = '5s'")
+        self.conn.execute("SET LOCAL lock_timeout = '250ms'")
+        self.conn.execute(PRIORITY_UPDATE.read_text(encoding="utf-8-sig"))
+        create = "SELECT public.create_request(%s, %s, %s, 'Проверка блокировки') AS request_id"
+        params = (reporter, equipment, self.category)
+        as_app = sql.SQL("SET LOCAL ROLE {}").format(sql.Identifier(self.app_role))
+        with psycopg.connect(self.admin_dsn, connect_timeout=5, options="-c statement_timeout=5000") as blocker:
+            for table, field, key in (
+                ("employees", "employee_id", reporter),
+                ("equipment", "equipment_id", equipment),
+            ):
+                with self.subTest(table=table), blocker.transaction(force_rollback=True):
+                    # FOR NO KEY UPDATE конфликтует с FOR SHARE, но совместим
+                    # с FOR KEY SHARE, который берут проверки внешних ключей.
+                    blocker.execute(sql.SQL("SELECT 1 FROM {} WHERE {} = %s FOR NO KEY UPDATE").format(
+                        sql.Identifier(table), sql.Identifier(field)
+                    ), (key,))
+                    with self.assertRaises(psycopg.errors.LockNotAvailable), self.conn.transaction(
+                        force_rollback=True
+                    ):
+                        self.conn.execute(as_app)
+                        self.conn.execute(create, params)
+
+        # При NULL общая функция с временным STRICT пропускает выполнение.
+        # Это проверяет делегирование без сравнения текста определения.
+        self.conn.execute("""
+            ALTER FUNCTION public.create_request_as(bigint, bigint, bigint, bigint, text, varchar) STRICT
+        """)
+        self.conn.execute(as_app)
+        self.assertIsNone(self.conn.execute(create, params).fetchone()["request_id"])
 
     def test_monthly_opening_balance_cancellations_and_empty_month(self):
         self.create_request("2099-12-10", "CLOSED", "2100-01-10")
