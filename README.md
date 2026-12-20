@@ -102,6 +102,7 @@ docker compose exec -T postgres sh -c 'psql -v ON_ERROR_STOP=1 -1 -U "$POSTGRES_
 - [Оригинальное ТЗ](docs/task.pdf) и [краткие требования](docs/cp_constraints.md).
 - [ER-диаграмма](docs/er.svg) ([исходник](docs/er.mmd)), [функциональные зависимости и обоснование модели](docs/data_model_explanation.md).
 - [Бизнес-логика и жизненный цикл заявки](docs/business_logic.md): функции, триггеры, аудит.
+- [Роли и безопасность PostgreSQL](docs/postgresql_security.md) — права приложения, аудит и граница API.
 - [Отчёты Q1–Q8, VIEW и MATERIALIZED VIEW](docs/reports.md).
 - [Транзакции и конкурентный доступ](docs/transactions.md).
 - [Планы и результаты оптимизации](docs/index_measurements.md).
