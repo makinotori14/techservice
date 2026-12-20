@@ -1,5 +1,3 @@
-"""Регрессия вкладки сотрудников и отображение ошибок API."""
-
 import sys
 import unittest
 from pathlib import Path
@@ -24,8 +22,6 @@ def page_of(items, total=None):
 
 
 class FakeApi:
-    """Подмена HTTP-клиента: path -> значение или функция(**kwargs)."""
-
     def __init__(self, **handlers):
         self.handlers = handlers
         self.calls = []

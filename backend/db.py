@@ -1,5 +1,3 @@
-"""Подключение и транзакция на HTTP-запрос, без зависимости от Streamlit."""
-
 import logging
 import os
 from pathlib import Path
@@ -45,7 +43,6 @@ def required(row):
 
 
 def paginate(conn, statement, params, pagination, order_by):
-    """order_by задаётся только кодом сервера, не строкой из HTTP-запроса."""
     source = sql.SQL(statement) if isinstance(statement, str) else statement
     total = conn.execute(
         sql.SQL("SELECT count(*) AS total FROM ({}) AS source").format(source), params,

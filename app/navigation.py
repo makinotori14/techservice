@@ -1,5 +1,3 @@
-"""Описание страниц в одном месте, без Streamlit и обращения к данным."""
-
 from dataclasses import dataclass
 from typing import Mapping
 

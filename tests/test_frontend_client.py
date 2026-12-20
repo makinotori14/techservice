@@ -1,5 +1,3 @@
-"""HTTP-клиент: контракт пагинации, авторизация и безопасная обработка ошибок."""
-
 from datetime import date
 import json
 import unittest

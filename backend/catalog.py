@@ -63,7 +63,6 @@ def update_equipment(equipment_id: Id, body: EquipmentWrite, db: Db, employee: D
 
 
 def named_reference(path, table, id_column, body_model):
-    """Регистрирует одинаковый CRUD для трёх фиксированных справочников."""
     table_sql = sql.Identifier(table)
     id_sql = sql.Identifier(id_column)
 

@@ -1,9 +1,3 @@
-"""Синхронный транспорт для постепенного перевода страниц на FastAPI.
-
-Без Streamlit, SQL и глобальной сессии. Клиент создаётся отдельно для пользователя;
-старые cookie Streamlit не преобразуются в API-credentials автоматически.
-"""
-
 import re
 from dataclasses import dataclass, field
 from datetime import date, datetime

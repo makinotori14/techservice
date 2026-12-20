@@ -1,5 +1,3 @@
-"""API → ограниченная роль PostgreSQL. Только отдельная тестовая БД, полный rollback."""
-
 import os
 import hashlib
 import re

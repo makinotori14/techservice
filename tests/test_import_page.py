@@ -1,5 +1,3 @@
-"""Импорт в UI: доступ, ошибки и отсутствие повторной записи при листании."""
-
 import sys
 import unittest
 from contextlib import contextmanager
@@ -64,7 +62,6 @@ class FakeApiError:
 
 @contextmanager
 def running_page(api, employee=None, content=None):
-    """Страница выполняется с подставным клиентом, включая клики по кнопкам."""
     def client():
         return api
 

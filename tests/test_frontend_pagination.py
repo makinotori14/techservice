@@ -1,5 +1,3 @@
-"""Переходы за первые 100 строк, независимые списки и безопасные rerun."""
-
 from contextlib import contextmanager
 from pathlib import Path
 import sys

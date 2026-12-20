@@ -1,5 +1,3 @@
-"""Генерация данных: --mode demo или --mode benchmark [--requests 100000]."""
-
 import argparse
 import os
 import random
@@ -232,7 +230,7 @@ def generate(mode, requests=None, seed=None):
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser()
     parser.add_argument("--mode", choices=("demo", "benchmark"), required=True)
     parser.add_argument("--requests", type=int, help="число заявок для benchmark (100000)")
     parser.add_argument("--seed", type=int, help="demo: 42, benchmark: 2026")

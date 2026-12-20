@@ -1,5 +1,3 @@
-"""Общие элементы интерфейса. Здесь нет соединений и выполнения SQL."""
-
 import streamlit as st
 
 if __package__:
@@ -9,7 +7,6 @@ else:
 
 
 def select_sort(columns, ascending=False):
-    """Возвращает поле и направление, пригодные для параметров API."""
     field, direction = st.columns(2)
     label = field.selectbox("Сортировка", list(columns))
     ascending = direction.checkbox("По возрастанию", value=ascending)
@@ -17,7 +14,6 @@ def select_sort(columns, ascending=False):
 
 
 def works_rows(items):
-    """Строки работ для таблицы с прежними русскими заголовками колонок."""
     return [
         {
             "Вид работы": row["work_kind"],
@@ -30,7 +26,6 @@ def works_rows(items):
 
 
 def paginated_rows(fetch, key, scope):
-    """Общая пагинация API, предпросмотра CSV и уже сохранённых результатов."""
     page_size = st.selectbox("Записей на странице", (10, 20, 50, 100), index=1, key=f"{key}_size")
     scope = (scope, page_size)
     page_state = f"{key}_page"
@@ -89,7 +84,6 @@ def api_list(client, path, params, key):
 
 
 def local_list(items, key, scope=None):
-    """Листает снимок в памяти, не выполняя повторных POST/импорта."""
     def fetch(page, size):
         start = (page - 1) * size
         return ApiPage(items[start:start + size], len(items), page, size)
@@ -99,7 +93,6 @@ def local_list(items, key, scope=None):
 
 def api_choice(client, path, label, key, *, id_field="id", format_func=None,
                params=None, current_id=None, current=None, search_max_chars=255):
-    """Выбор из одной страницы API; исходная связь при редактировании не теряется."""
     search = st.text_input(f"Поиск: {label}", key=f"{key}_search", max_chars=search_max_chars).strip()
     rows = api_list(client, path, dict(params or {}, search=search), key)
     records = {row[id_field]: row for row in rows}

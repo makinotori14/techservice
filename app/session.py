@@ -1,5 +1,3 @@
-"""Streamlit Authenticator хранит cookie; личность и права проверяет HTTP API."""
-
 import streamlit as st
 import streamlit_authenticator as stauth
 import jwt
@@ -18,7 +16,6 @@ PENDING_KEY = "auth_cookie_pending"
 
 
 def init_authenticator():
-    """Новый объект на каждый rerun, только для текущей пользовательской сессии."""
     try:
         key = st.secrets["auth"]["cookie_key"]
     except (KeyError, FileNotFoundError):
@@ -51,7 +48,6 @@ def _accept(auth, credentials, employee):
 
 
 def restore(auth):
-    """Cookie сама по себе не даёт прав: токен всегда проверяется backend."""
     credentials = st.session_state.get(CREDENTIALS_KEY)
     if isinstance(credentials, BearerCredentials):
         _accept(auth, credentials, refresh_employee())
@@ -74,7 +70,6 @@ def restore(auth):
 
 
 def get_client() -> ApiClient:
-    """Клиент с учётными данными текущего пользователя; новый объект на вызов."""
     credentials = st.session_state.get(CREDENTIALS_KEY)
     if not isinstance(credentials, BearerCredentials):
         raise ApiError("Требуется вход в систему.", status_code=401)
@@ -82,7 +77,6 @@ def get_client() -> ApiClient:
 
 
 def login(email: str, password: str) -> None:
-    """Пароль используется только для /auth/login и не сохраняется в состоянии."""
     auth = get_authenticator()
     with ApiClient() as api:
         result = api.post("/auth/login", json={"email": email, "password": password})
@@ -92,7 +86,6 @@ def login(email: str, password: str) -> None:
 
 
 def finish_cookie_login():
-    """Не убираем iframe записи cookie до подтверждения от браузера."""
     if st.session_state.get("set"):
         st.session_state[PENDING_KEY] = False
         st.rerun()
@@ -101,7 +94,6 @@ def finish_cookie_login():
 
 
 def refresh_employee() -> dict:
-    """Обновляет профиль по /auth/me; 401 означает недействительный вход."""
     with get_client() as api:
         employee = api.get("/auth/me")
     st.session_state[EMPLOYEE_KEY] = dict(employee)
@@ -109,7 +101,6 @@ def refresh_employee() -> dict:
 
 
 def forget(auth):
-    """Удаляет локальный вход, например при истёкшем/отозванном токене."""
     if st.session_state.get("authentication_status"):
         auth.logout(location="unrendered")
     else:
@@ -122,7 +113,6 @@ def forget(auth):
 
 
 def logout(_event=None) -> None:
-    """Callback кнопки библиотеки: отзывает токен API и очищает данные пользователя."""
     try:
         with get_client() as api:
             api.post("/auth/logout")
@@ -138,7 +128,6 @@ def logout(_event=None) -> None:
 
 
 def report_error(error: ApiError) -> None:
-    """Единый показ безопасного сообщения об ошибке API в интерфейсе."""
     st.error(str(error))
     if error.outcome_unknown:
         st.warning("Перед повтором проверьте результат: операция могла уже сохраниться.")
@@ -146,7 +135,6 @@ def report_error(error: ApiError) -> None:
 
 @contextmanager
 def api_client():
-    """Авторизованный клиент сессии, закрываемый после блока использования."""
     client = get_client()
     try:
         yield client
@@ -155,7 +143,6 @@ def api_client():
 
 
 def call(fn):
-    """Выполняет запрос к API; ошибка показывается в интерфейсе, вернётся None."""
     try:
         return fn()
     except ApiError as error:

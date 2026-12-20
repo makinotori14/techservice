@@ -1,5 +1,3 @@
-"""Проверки запуска стенда замеров без подключения к БД и изменения индексов."""
-
 from datetime import date
 import json
 from pathlib import Path

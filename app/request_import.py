@@ -1,5 +1,3 @@
-"""CSV → COPY во временную таблицу → SAVEPOINT на строку. Без зависимости от UI."""
-
 import csv
 import io
 from dataclasses import dataclass
@@ -122,12 +120,6 @@ def _import_row(cur, row, actor_id):
 
 
 def import_requests(conn, rows: list[CsvRow], actor_id: int, actor_email: str) -> dict:
-    """При idle-подключении фиксирует результат; во внешней транзакции использует SAVEPOINT.
-
-    Непредвиденная ошибка прерывает весь пакет. Отчёт возвращается только
-    после успешного выхода из транзакции; вызывающий не должен показывать
-    успех до commit своей внешней транзакции, если она есть.
-    """
     if not rows or len(rows) > MAX_ROWS:
         raise ImportFileError(f"Допустимо от 1 до {MAX_ROWS} строк данных.")
     result = {"accepted": [], "rejected": []}

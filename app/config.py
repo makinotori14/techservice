@@ -1,5 +1,3 @@
-"""Настройки HTTP-клиента. Не зависят от Streamlit и не открывают соединения."""
-
 from dataclasses import dataclass
 import math
 import os

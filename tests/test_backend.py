@@ -1,5 +1,3 @@
-"""HTTP-контракт API и проверки доступа без подключения к PostgreSQL."""
-
 from collections import deque
 import base64
 import hashlib

@@ -1,5 +1,3 @@
-"""Выбор режима генерации и проверка аргументов без подключения к БД."""
-
 import io
 import unittest
 from contextlib import redirect_stderr

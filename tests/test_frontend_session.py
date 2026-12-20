@@ -1,5 +1,3 @@
-"""Сессия и вход через API: хранение учётных данных, выход, ошибки."""
-
 import sys
 import unittest
 from pathlib import Path
@@ -17,8 +15,6 @@ import session  # noqa: E402
 
 
 class FakeAuthClient:
-    """Подмена ApiClient при входе: без сети."""
-
     result = {"employee_id": 7, "department_id": 2, "full_name": "Тест Тестов",
               "email": "person@test.example", "can_assign": True, "can_repair": False,
               "is_active": True}

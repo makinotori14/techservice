@@ -1,5 +1,3 @@
-"""Замер чтения и записи до/после индексов на отдельной БД с benchmark-набором."""
-
 import argparse
 import json
 import os
@@ -202,7 +200,7 @@ EXPLAIN (ANALYZE, BUFFERS, TIMING OFF, FORMAT JSON), {RUNS} прогонов, м
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser = argparse.ArgumentParser()
     parser.add_argument("--output", default=str(ROOT / "docs" / "index_measurements.md"))
     args = parser.parse_args()
 
