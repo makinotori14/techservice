@@ -1,12 +1,16 @@
 import os
 import re
 import unittest
+from contextlib import contextmanager
 from pathlib import Path
+from unittest.mock import patch
 from uuid import uuid4
 
 import bcrypt
 import psycopg
 from psycopg.conninfo import conninfo_to_dict
+
+from scripts import update_auth_sessions
 
 ROOT = Path(__file__).resolve().parent.parent
 MIGRATION_FILE = ROOT / "sql" / "updates" / "analytics_indexes.sql"
@@ -138,6 +142,66 @@ class MigrationTests(unittest.TestCase):
             (reporter, equipment, category),
         ).fetchone()[0]
         return reporter, equipment, category, request_id
+
+    def test_auth_sessions_migration_is_atomic_and_repeatable(self):
+        if not self.app_dsn:
+            self.skipTest("Для проверки прав миграции задайте TEST_DATABASE_URL.")
+        app_settings = conninfo_to_dict(self.app_dsn)
+        self.assertEqual(app_settings.get("dbname"), self.conn.info.dbname)
+        app_role = app_settings["user"]
+        conn = self.conn
+
+        @contextmanager
+        def migration_connection():
+            with conn.transaction():
+                yield conn
+
+        objects = """
+            SELECT to_regclass('public.auth_sessions') IS NOT NULL,
+                   to_regclass('public.idx_auth_sessions_expires_at') IS NOT NULL,
+                   to_regprocedure('public.invalidate_auth_sessions()') IS NOT NULL,
+                   EXISTS (SELECT 1 FROM pg_trigger WHERE tgrelid = 'public.employees'::regclass
+                           AND tgname = 'tr_employees_auth_sessions')
+        """
+        with (
+            conn.transaction(force_rollback=True),
+            patch.object(update_auth_sessions, "admin_connection", migration_connection),
+            patch.dict(os.environ, {"APP_DB_USER": app_role}),
+        ):
+            conn.execute("DROP TRIGGER tr_employees_auth_sessions ON public.employees")
+            conn.execute("DROP FUNCTION public.invalidate_auth_sessions()")
+            conn.execute("DROP TABLE public.auth_sessions")
+            reporter, _, _, request_id = self.create_request_fixture()
+            request = "SELECT * FROM repair_requests WHERE request_id = %s"
+            before = conn.execute(request, (request_id,)).fetchone()
+
+            with conn.transaction(force_rollback=True):
+                # DDL сессий выполнится, затем GRANT завершится ошибкой.
+                conn.execute("ALTER VIEW public.v_request_workload RENAME TO migration_test_workload")
+                with self.assertRaises(psycopg.errors.UndefinedTable) as error:
+                    update_auth_sessions.update_auth_sessions()
+                self.assertIn("v_request_workload", error.exception.diag.message_primary)
+                self.assertEqual(conn.execute(objects).fetchone(), (False, False, False, False))
+                self.assertEqual(conn.execute(request, (request_id,)).fetchone(), before)
+
+            update_auth_sessions.update_auth_sessions()
+            token_hash = uuid4().hex * 2
+            conn.execute("""
+                INSERT INTO auth_sessions (token_hash, employee_id, expires_at)
+                VALUES (%s, %s, CURRENT_TIMESTAMP + interval '1 day')
+            """, (token_hash, reporter))
+            update_auth_sessions.update_auth_sessions()
+
+            self.assertEqual(conn.execute(objects).fetchone(), (True, True, True, True))
+            self.assertEqual(conn.execute(request, (request_id,)).fetchone(), before)
+            self.assertEqual(conn.execute("SELECT token_hash FROM auth_sessions").fetchone()[0], token_hash)
+            for privilege in ("SELECT", "INSERT", "DELETE", "UPDATE", "TRUNCATE"):
+                with self.subTest(privilege=privilege):
+                    effective = conn.execute("""
+                        SELECT has_table_privilege(%s, 'public.auth_sessions', %s),
+                               has_table_privilege('public', 'public.auth_sessions', %s)
+                    """, (app_role, privilege, privilege)).fetchone()
+                    self.assertEqual(effective, (privilege in ("SELECT", "INSERT", "DELETE"), False))
 
     def test_constraints_enforced_after_migration(self):
         conn = self.conn

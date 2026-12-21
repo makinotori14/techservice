@@ -46,4 +46,42 @@ PY
 
 ## Переход старой БД на FastAPI
 
-Штатного обновления БД из версии до FastAPI до актуальной схемы нет. Три файла из `sql/updates/` не создают `auth_sessions`, триггер отзыва сессий или права на таблицу сессий. [`auth_sessions.sql`](../sql/core/auth_sessions.sql) и [`roles.sql`](../sql/core/roles.sql) входят в чистую установку. Для защиты используйте отдельную чистую БД с демоданными. Перенос старых данных требует отдельно подготовленного и проверенного плана обновления конкретной исходной схемы.
+Поддерживается БД, штатно подготовленная в версии `c3d2d76` на PostgreSQL 18, с уже существующей ролью `APP_DB_USER` и настройками `security.sql`. Модель, бизнес-функции, триггеры и представления этой версии совместимы с текущими. Для более ранних схем и схем с ручными изменениями сначала нужна отдельная проверка совместимости.
+
+Сделайте резервную копию и остановите приложение. С текущим кодом оставьте прежние параметры подключения к БД и имя её роли приложения. Запустите команду от имени администратора.
+
+```bash
+docker compose run --rm --build setup python -m scripts.update_auth_sessions
+```
+
+[Скрипт](../scripts/update_auth_sessions.py) использует `admin_connection` и проверяет, что роль приложения существует, имеет `LOGIN`, отличается от администратора подключения и не является суперпользователем. [Штатный SQL](../sql/core/auth_sessions.sql) создаёт таблицу сессий, индекс срока действия, функцию и триггер отзыва сессий. Затем [roles.sql](../sql/core/roles.sql) применяет стандартные права, включая `SELECT`, `INSERT` и `DELETE` на `auth_sessions` для роли приложения. Оба файла выполняются в одной транзакции. Ошибка на этапе прав откатывает и создание объектов.
+
+Повтор команды допустим. `IF NOT EXISTS` сохраняет таблицу и индекс, `CREATE OR REPLACE` обновляет функцию и триггер, `GRANT` и `REVOKE` приводят права к штатному виду. Записи предметных таблиц и действующие API-сессии сохраняются. Миграция предполагает, что уже существующие одноимённые объекты имеют штатную структуру. Учётные записи сотрудников сохраняются, после перехода требуется войти через FastAPI.
+
+### Демонстрация миграции
+
+1. В отдельном пустом Compose-проекте с собственным томом, ролями, секретами и свободными портами загрузите историческую схему и демоданные. Команды ниже рассчитаны на Bash и выполняются из корня текущего проекта.
+
+   ```bash
+   legacy=$(mktemp -d)
+   git archive c3d2d76 scripts/setup_db.py scripts/demo.py sql | tar -xf - -C "$legacy"
+   docker compose run --rm --build -v "$legacy:/legacy:ro" setup python /legacy/scripts/setup_db.py
+   docker compose run --rm -v "$legacy:/legacy:ro" setup python /legacy/scripts/demo.py
+   ```
+
+2. Проверьте количество заявок и состояние объектов до миграции.
+
+   ```bash
+   docker compose exec -T postgres sh -c 'psql -X -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"' <<'SQL'
+   SELECT count(*) AS requests, min(request_id), max(request_id) FROM public.repair_requests;
+   SELECT to_regclass('public.auth_sessions'),
+          to_regclass('public.idx_auth_sessions_expires_at'),
+          to_regprocedure('public.invalidate_auth_sessions()');
+   SELECT tgname FROM pg_trigger
+   WHERE tgrelid = 'public.employees'::regclass AND tgname = 'tr_employees_auth_sessions';
+   SQL
+   ```
+
+3. Выполните `python -m scripts.update_auth_sessions` через команду Compose выше дважды. Повторите SQL-проверку. Количество и диапазон номеров заявок должны совпасть, объекты сессий должны появиться.
+4. Запустите текущий backend через `docker compose up -d --build backend`. В Swagger войдите существующим демосотрудником через `POST /auth/login`, вызовите `GET /auth/me` с полученным Bearer-токеном и выйдите через `POST /auth/logout`. Повторный `GET /auth/me` с тем же токеном должен дать `401`.
+5. Для демонстрации отката на подготовленной тестовой БД запустите `python -m unittest discover -s tests -p test_migration.py -k auth_sessions -v` с обеими тестовыми строками подключения. Тест вызывает ошибку в шаблоне прав после DDL и проверяет, что новые объекты исчезли, а прежняя заявка сохранилась.
