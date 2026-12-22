@@ -1,4 +1,4 @@
-from contextlib import contextmanager, redirect_stdout
+from contextlib import redirect_stdout
 from datetime import date
 import io
 import json
@@ -129,20 +129,11 @@ class MeasureIndexesTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "подготовленный набор"):
             measure_indexes.build_cases(conn)
 
-    def test_main_checks_results_and_counts_and_rolls_back_probes(self):
+    def test_main_compares_migration_versions_and_checks_results_and_counts(self):
         events = []
         conn = MagicMock()
         conn.execute.return_value.fetchone.return_value = {"size": "8 kB", "version": "PostgreSQL 18"}
         cases = self.cases()
-
-        @contextmanager
-        def transaction(*, force_rollback):
-            self.assertTrue(force_rollback)
-            events.append("begin")
-            try:
-                yield
-            finally:
-                events.append("rollback")
 
         def read_result(connection, queries):
             self.assertIs(connection, conn)
@@ -159,13 +150,13 @@ class MeasureIndexesTests(unittest.TestCase):
             events.append("counts")
             return {"repair_requests": 100000}
 
-        conn.transaction.side_effect = transaction
         with (
             patch.object(measure_indexes, "admin_connection") as connect,
+            patch.object(measure_indexes, "current_version", return_value=1),
+            patch.object(measure_indexes, "migrate", side_effect=lambda connection, target: events.append(("migrate", target))),
             patch.object(measure_indexes, "build_cases", return_value=cases),
             patch.object(measure_indexes, "table_counts", side_effect=counts),
             patch.object(measure_indexes, "read_result", side_effect=read_result),
-            patch.object(measure_indexes, "drop_indexes", side_effect=lambda connection: events.append("drop")),
             patch.object(measure_indexes, "explain", side_effect=explain),
             patch.object(measure_indexes, "bulk_write", side_effect=lambda connection: events.append("write") or 10),
             patch.object(Path, "write_text") as write_text,
@@ -174,9 +165,9 @@ class MeasureIndexesTests(unittest.TestCase):
             connect.return_value.__enter__.return_value = conn
             measure_indexes.main(["--output", "measurements.md"])
         self.assertEqual(events, [
-            "counts", "begin", "drop", *(["control", "explain"] * 4), "rollback",
+            "counts", *(["control", "explain"] * 4), "write", "counts", ("migrate", 2),
             *(["control", "explain"] * 4), "counts",
-            "begin", "drop", "write", "rollback", "write", "counts",
+            "write", "counts",
         ])
         self.assertIsNone(conn.prepare_threshold)
         self.assertEqual(write_text.call_count, 1)
@@ -184,25 +175,39 @@ class MeasureIndexesTests(unittest.TestCase):
         self.assertIn("Планы до индексов", report)
         self.assertIn("Планы после индексов", report)
 
-    def test_changed_result_aborts_before_writes_and_report(self):
+    def test_changed_result_aborts_before_second_write_phase_and_report(self):
         conn = MagicMock()
         conn.execute.return_value.fetchone.return_value = {"size": "8 kB"}
         baseline = {"count": [{"total": 100}], "page": [{"request_id": 1}]}
         changed = {"count": [{"total": 100}], "page": [{"request_id": 2}]}
         with (
             patch.object(measure_indexes, "admin_connection") as connect,
+            patch.object(measure_indexes, "current_version", return_value=1),
+            patch.object(measure_indexes, "migrate"),
             patch.object(measure_indexes, "build_cases", return_value=self.cases()),
             patch.object(measure_indexes, "table_counts", return_value={"repair_requests": 100000}),
             patch.object(measure_indexes, "read_result", side_effect=[baseline] * 4 + [changed]),
             patch.object(measure_indexes, "explain", return_value=self.measurement()),
-            patch.object(measure_indexes, "bulk_write") as write,
+            patch.object(measure_indexes, "bulk_write", return_value=10) as write,
             patch.object(Path, "write_text") as report,
         ):
             connect.return_value.__enter__.return_value = conn
             with self.assertRaisesRegex(RuntimeError, "результаты COUNT или страницы"):
                 measure_indexes.main([])
-            write.assert_not_called()
+            write.assert_called_once_with(conn)
             report.assert_not_called()
+
+    def test_latest_schema_is_rejected_before_measurements(self):
+        with (
+            patch.object(measure_indexes, "admin_connection"),
+            patch.object(measure_indexes, "current_version", return_value=2),
+            patch.object(measure_indexes, "build_cases") as cases,
+            patch.object(measure_indexes, "migrate") as migrate,
+        ):
+            with self.assertRaisesRegex(ValueError, "--target 1"):
+                measure_indexes.main([])
+            cases.assert_not_called()
+            migrate.assert_not_called()
 
     def test_read_result_executes_both_parameterized_queries(self):
         conn = Mock()

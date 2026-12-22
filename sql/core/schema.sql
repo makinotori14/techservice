@@ -84,13 +84,6 @@ CREATE UNIQUE INDEX uq_equipment_active_request
     ON repair_requests (equipment_id)
     WHERE status IN ('NEW', 'ASSIGNED', 'IN_PROGRESS');
 
--- Очередь активных заявок (Q1, «Диспетчерская»): отбор по активным
--- статусам с сортировкой по дате. Частичный индекс: содержит только
--- незавершённые заявки, поэтому не растёт вместе с историей
-CREATE INDEX idx_requests_active_created_at
-    ON repair_requests (created_at DESC)
-    WHERE status IN ('NEW', 'ASSIGNED', 'IN_PROGRESS');
-
 CREATE TABLE request_participants (
     request_id BIGINT NOT NULL
         REFERENCES repair_requests (request_id) ON DELETE CASCADE ON UPDATE RESTRICT,
@@ -105,11 +98,6 @@ CREATE TABLE request_participants (
     )
 );
 
--- Выборка участий сотрудника (Q2, «Мои заявки», «Мои ремонты»):
--- внешний ключ без индекса даёт полный просмотр на каждую заявку
-CREATE INDEX idx_request_participants_employee_id
-    ON request_participants (employee_id);
-
 CREATE TABLE repair_works (
     work_id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     request_id BIGINT NOT NULL
@@ -123,11 +111,6 @@ CREATE TABLE repair_works (
     CONSTRAINT ck_repair_works_description CHECK (description ~ '[^[:space:]]'),
     CONSTRAINT ck_repair_works_duration CHECK (duration_minutes > 0)
 );
-
--- Работы по заявке (Q5, сводка mv_category_summary, проверка наличия работ
--- при закрытии в complete_request): индекс внешнего ключа
-CREATE INDEX idx_repair_works_request_id
-    ON repair_works (request_id);
 
 CREATE TABLE repair_results (
     request_id BIGINT PRIMARY KEY

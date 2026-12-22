@@ -12,8 +12,10 @@ from psycopg.rows import dict_row
 
 if __package__:
     from .db import ROOT, admin_connection
+    from .setup_db import current_version, migrate
 else:
     from db import ROOT, admin_connection
+    from setup_db import current_version, migrate
     sys.path.insert(0, str(ROOT))
 
 from backend.db import pagination_queries
@@ -27,7 +29,6 @@ INDEXES = (
     "idx_repair_works_request_id",
     "idx_request_participants_employee_id",
 )
-INDEX_MIGRATION = ROOT / "sql" / "updates" / "analytics_indexes.sql"
 COUNTED_TABLES = ("repair_requests", "repair_works", "request_participants",
                   "repair_results", "equipment", "employees", "departments",
                   "rooms", "equipment_types", "fault_categories",
@@ -40,11 +41,6 @@ SQL_DIR = ROOT / "sql" / "benchmarks"
 INSERT_WORKS = (SQL_DIR / "insert_works.sql").read_text(encoding="utf-8")
 TOP_TECHNICIAN = (SQL_DIR / "top_technician.sql").read_text(encoding="utf-8")
 BUSIEST_MONTH = (SQL_DIR / "busiest_month.sql").read_text(encoding="utf-8")
-
-
-def drop_indexes(conn):
-    for name in INDEXES:
-        conn.execute(sql.SQL("DROP INDEX public.{}").format(sql.Identifier(name)))
 
 
 def table_counts(conn):
@@ -151,8 +147,8 @@ def build_report(version, cases, write_before, write_after, index_sizes, counts)
 - Измеряется SQL-часть списка: COUNT и получение страницы. Авторизация, HTTP, передача строк и сериализация ответа в эти значения не входят.
 - Для каждой фазы сначала выполняются контрольные COUNT и выборка страницы. Полные результаты этих запросов до и после индексов сравниваются.
 - EXPLAIN (ANALYZE, BUFFERS, TIMING OFF, FORMAT JSON): {RUNS} последовательных пар COUNT + страница. Итог — медиана суммы Execution Time внутри каждой пары; отдельно приведены медианы частей.
-- Все чтения выполняются в одном снимке REPEATABLE READ до тестовых вставок, часовой пояс — UTC. Автоматическая подготовка запросов psycopg отключена.
-- В фазе «до» временно удаляются три исследуемых индекса; остальные индексы и ограничения сохраняются. Удаление откатывается перед фазой «после».
+- Чтения выполняются в одном снимке REPEATABLE READ, часовой пояс — UTC. Автоматическая подготовка запросов psycopg отключена.
+- Фаза «до» использует миграцию 1, затем применяется миграция 2 с тремя индексами и выполняется фаза «после». Индексы не удаляются; остальные индексы и ограничения сохраняются.
 - Стоимость INSERT измеряется отдельно, без времени COMMIT и отката. Каждая проба из {WRITE_ROWS} работ откатывается. Количество строк таблиц сверяется после чтения и после пробных записей.
 - Ниже сохранены планы последних прогонов. Стенд должен быть отдельной БД с большим набором; подключение — административное.
 
@@ -212,11 +208,23 @@ def main(argv=None):
         conn.prepare_threshold = None
         conn.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
         conn.execute("SET LOCAL TIME ZONE 'UTC'")
+        if current_version(conn) != 1:
+            raise ValueError("Для замеров нужна БД версии 1: создайте её через setup_db.py --target 1.")
         counts = table_counts(conn)
         cases = build_cases(conn)
-        conn.execute(INDEX_MIGRATION.read_text(encoding="utf-8-sig"))
         for table in ("repair_requests", "repair_works", "request_participants"):
             conn.execute(sql.SQL("ANALYZE {}").format(sql.Identifier(table)))
+
+        for case in cases:
+            case["result"] = read_result(conn, case["queries"])
+            case["total"] = case["result"]["count"][0]["total"]
+            case["page_rows"] = len(case["result"]["page"])
+            case["before"] = explain(conn, case["queries"])
+        write_before = bulk_write(conn)
+        if table_counts(conn) != counts:
+            raise RuntimeError("Пробные вставки не были полностью отменены.")
+
+        migrate(conn, 2)
         index_sizes = [
             (name, conn.execute(
                 "SELECT pg_size_pretty(pg_relation_size(%s::regclass)) AS size", (name,)
@@ -224,13 +232,6 @@ def main(argv=None):
             for name in INDEXES
         ]
 
-        with conn.transaction(force_rollback=True):
-            drop_indexes(conn)
-            for case in cases:
-                case["result"] = read_result(conn, case["queries"])
-                case["total"] = case["result"]["count"][0]["total"]
-                case["page_rows"] = len(case["result"]["page"])
-                case["before"] = explain(conn, case["queries"])
         for case in cases:
             if read_result(conn, case["queries"]) != case.pop("result"):
                 raise RuntimeError(f"{case['key']}: результаты COUNT или страницы изменились после создания индексов.")
@@ -238,9 +239,6 @@ def main(argv=None):
         if table_counts(conn) != counts:
             raise RuntimeError("После фазы чтения изменилось количество строк таблиц.")
 
-        with conn.transaction(force_rollback=True):
-            drop_indexes(conn)
-            write_before = bulk_write(conn)
         write_after = bulk_write(conn)
         if table_counts(conn) != counts:
             raise RuntimeError("Пробные вставки не были полностью отменены.")
@@ -249,7 +247,7 @@ def main(argv=None):
 
     Path(args.output).write_text(report_text, encoding="utf-8")
     print(f"Результаты сохранены: {args.output}")
-    print(report_text.split("## Планы до индексов")[0])
+    print(report_text.split("## SQL и параметры")[0])
 
 
 if __name__ == "__main__":

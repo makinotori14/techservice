@@ -1,0 +1,30 @@
+services:
+  postgres:
+    image: postgres:18
+    environment:
+      POSTGRES_DB: techservice_benchmark
+      POSTGRES_USER: benchmark_admin
+      POSTGRES_PASSWORD: ${BENCHMARK_ADMIN_PASSWORD:?Запустите python scripts/run_benchmark.py}
+    tmpfs:
+      - /var/lib/postgresql
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "benchmark_admin", "-d", "techservice_benchmark"]
+      interval: 1s
+      timeout: 5s
+      retries: 30
+
+  benchmark:
+    build: .
+    image: techservice-benchmark:local
+    command: ["python", "scripts/measure_indexes.py", "--output", "/tmp/index_measurements.md"]
+    environment:
+      POSTGRES_HOST: postgres
+      POSTGRES_PORT: "5432"
+      POSTGRES_DB: techservice_benchmark
+      POSTGRES_USER: benchmark_admin
+      POSTGRES_PASSWORD: ${BENCHMARK_ADMIN_PASSWORD:?Запустите python scripts/run_benchmark.py}
+      APP_DB_USER: benchmark_app
+      APP_DB_PASSWORD: ${BENCHMARK_APP_PASSWORD:?Запустите python scripts/run_benchmark.py}
+    depends_on:
+      postgres:
+        condition: service_healthy

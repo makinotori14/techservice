@@ -4,7 +4,6 @@ import random
 import re
 import unittest
 from contextlib import contextmanager, redirect_stdout
-from pathlib import Path
 from unittest.mock import patch
 from uuid import uuid4
 
@@ -17,9 +16,6 @@ from psycopg.rows import dict_row, tuple_row
 from backend.reports_sql import MONTHLY_FLOW
 from backend.request_import import CsvRow, import_requests
 from scripts import db, gen_data
-
-
-PRIORITY_UPDATE = Path(__file__).resolve().parent.parent / "sql/updates/request_priority_default.sql"
 
 
 class BenchmarkMetadataTests(unittest.TestCase):
@@ -241,37 +237,6 @@ class DatabaseRegressionTests(unittest.TestCase):
         finally:
             self.conn.execute("RESET ROLE")
 
-    def assert_priority_update_preserves_data_and_permissions(self):
-        self.create_request("2100-01-01")
-        data_sql = "SELECT * FROM repair_requests ORDER BY request_id"
-        before = self.conn.execute(data_sql).fetchall()
-        metadata_sql = """
-            SELECT oid, proowner, proacl::text, prosecdef, proconfig
-            FROM pg_proc
-            WHERE oid = 'public.create_request(bigint,bigint,bigint,text,varchar)'::regprocedure
-        """
-        metadata = self.conn.execute(metadata_sql).fetchone()
-        self.assertTrue(metadata["prosecdef"])
-        self.assertEqual(metadata["proconfig"], ["search_path=public, pg_temp"])
-        update = PRIORITY_UPDATE.read_text(encoding="utf-8-sig")
-        for _ in range(2):
-            self.conn.execute(update)
-            self.assertEqual(self.conn.execute(metadata_sql).fetchone(), metadata)
-            self.assertEqual(self.conn.execute(data_sql).fetchall(), before)
-        self.assert_priority_uses_column_default()
-
-    def test_priority_function_update_preserves_data_and_permissions(self):
-        self.assert_priority_update_preserves_data_and_permissions()
-
-    def test_priority_function_update_supports_schema_before_import(self):
-        self.conn.execute("DROP FUNCTION public.create_request_as(bigint, bigint, bigint, bigint, text, varchar)")
-        self.assert_priority_update_preserves_data_and_permissions()
-
-    def test_priority_function_update_requires_existing_function(self):
-        self.conn.execute("DROP FUNCTION public.create_request(bigint, bigint, bigint, text, varchar)")
-        with self.assertRaisesRegex(psycopg.errors.UndefinedFunction, "public.create_request"), self.conn.transaction():
-            self.conn.execute(PRIORITY_UPDATE.read_text(encoding="utf-8-sig"))
-
     def cleanup_creation_lock_fixture(self, department, reporter, equipment):
         self.conn.rollback()
         with self.conn.transaction():
@@ -290,7 +255,7 @@ class DatabaseRegressionTests(unittest.TestCase):
                 "DELETE FROM audit_log WHERE table_name = 'employees' AND record_id = %s", (reporter,)
             )
 
-    def test_priority_function_update_keeps_shared_creation_path(self):
+    def test_request_creation_keeps_shared_path_and_locks_dependencies(self):
         department, reporter = self.create_reporter()
         equipment = self.create_equipment()
         # Второе соединение должно видеть строки, чтобы взять блокировки.
@@ -299,7 +264,6 @@ class DatabaseRegressionTests(unittest.TestCase):
 
         self.conn.execute("SET LOCAL statement_timeout = '5s'")
         self.conn.execute("SET LOCAL lock_timeout = '250ms'")
-        self.conn.execute(PRIORITY_UPDATE.read_text(encoding="utf-8-sig"))
         create = "SELECT public.create_request(%s, %s, %s, 'Проверка блокировки') AS request_id"
         params = (reporter, equipment, self.category)
         as_app = sql.SQL("SET LOCAL ROLE {}").format(sql.Identifier(self.app_role))
