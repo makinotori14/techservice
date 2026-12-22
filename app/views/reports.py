@@ -40,7 +40,6 @@ with session.api_client() as api:
     period = {"date_from": date_from, "date_to": date_to}
 
     st.subheader("Карточки заявок")
-    st.caption("Q1 · VIEW v_request_card · JOIN · фильтры, сортировка, SQL-пагинация")
     status_column, priority_column, inventory_column = st.columns(3)
     status = status_column.selectbox("Статус", STATUSES, index=None, placeholder="Все статусы", key="rep_status")
     priority = priority_column.selectbox("Приоритет", PRIORITIES, index=None, placeholder="Все приоритеты", key="rep_priority")
@@ -77,7 +76,6 @@ with session.api_client() as api:
     )
 
     st.subheader("Заявки сотрудника")
-    st.caption("Q2 · VIEW v_request_card · LEFT JOIN: включая неназначенные заявки и заявки без результата")
     role = st.selectbox("Роль в заявке", ROLES, format_func=ROLES.get, index=0)
     employee_id = api_choice(
         api, "/reports/employees", "Сотрудник", "report_employee_choice", id_field="employee_id",
@@ -108,7 +106,6 @@ with session.api_client() as api:
         st.info("Выберите сотрудника.")
 
     st.subheader("Категории неисправностей")
-    st.caption("Q3 · COUNT, GROUP BY, HAVING: заявки за период, число которых выше порога")
     threshold = st.number_input("Порог числа заявок", min_value=0, value=5, step=1)
     categories = report_rows(api, "/reports/categories", dict(period, threshold=int(threshold)))
     show_report(
@@ -118,7 +115,6 @@ with session.api_client() as api:
     )
 
     st.subheader("Действующее оборудование")
-    st.caption("Q4 · отбор по активной заявке через NOT EXISTS и EXISTS")
     request_filter = st.radio(
         "Активная заявка",
         ("Без активной заявки", "С активной заявкой"),
@@ -142,7 +138,6 @@ with session.api_client() as api:
     )
 
     st.subheader("Трудозатраты по заявкам за период")
-    st.caption("Q5 · VIEW v_request_workload · SUM, COUNT, подзапрос: доля от трудозатрат периода")
     workload = report_rows(api, "/reports/workload", period)
     show_report(
         workload,
@@ -161,7 +156,6 @@ with session.api_client() as api:
     )
 
     st.subheader("Загрузка и рейтинг техников")
-    st.caption("Q6 · CTE, агрегаты, RANK и DENSE_RANK")
     rating = report_rows(api, "/reports/technicians", period)
     show_report(
         rating,
@@ -179,7 +173,6 @@ with session.api_client() as api:
     )
 
     st.subheader("Отчёт по месяцам: создание и завершение заявок")
-    st.caption("Q7 · комплексный отчёт: CTE, LAG, накопленный SUM OVER")
     st.caption(
         "Очередь учитывает заявки до начала периода, закрытия и отмены. "
         "В неполных месяцах учитывается только выбранный интервал; "
@@ -209,7 +202,6 @@ with session.api_client() as api:
     )
 
     st.subheader("Сроки закрытых заявок")
-    st.caption("Q8 · комплексный отчёт: CTE, агрегаты, медиана, доля в срок и ROLLUP")
     sla_hours = st.number_input("Целевой срок закрытия, часов", min_value=1, value=24)
     durations = report_rows(api, "/reports/closed-durations", dict(period, sla_hours=int(sla_hours)))
     show_report(
@@ -227,7 +219,7 @@ with session.api_client() as api:
     )
 
     st.subheader("Сводка по категориям неисправностей")
-    st.caption("MATERIALIZED VIEW mv_category_summary · снимок обновляется по кнопке")
+    st.caption("MATERIALIZED VIEW")
     summary = report_rows(api, "/reports/category-summary")
     if not summary:
         st.info("Сводка пуста: в справочнике нет категорий неисправностей.")

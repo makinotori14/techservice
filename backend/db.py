@@ -1,29 +1,44 @@
 import logging
 import os
+from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Annotated
 
 import psycopg
 from dotenv import load_dotenv
-from fastapi import Depends, HTTPException
+from fastapi import Depends, FastAPI, HTTPException, Request
 from psycopg import sql
 from psycopg.rows import dict_row
+from psycopg_pool import ConnectionPool
+from starlette.concurrency import run_in_threadpool
 
 
 logger = logging.getLogger(__name__)
 
 
-def get_db():
+@asynccontextmanager
+async def lifespan(app: FastAPI):
     load_dotenv(Path(__file__).resolve().parent.parent / ".env")
-    with psycopg.connect(
-        host=os.getenv("POSTGRES_HOST", "localhost"),
-        port=int(os.getenv("POSTGRES_PORT", "5432")),
-        dbname=os.environ["POSTGRES_DB"],
-        user=os.environ["APP_DB_USER"],
-        password=os.environ["APP_DB_PASSWORD"],
-        row_factory=dict_row, connect_timeout=5,
-        options="-c statement_timeout=30000 -c lock_timeout=5000",
-    ) as conn:
+    with ConnectionPool(
+        kwargs={
+            "host": os.getenv("POSTGRES_HOST", "localhost"),
+            "port": int(os.getenv("POSTGRES_PORT", "5432")),
+            "dbname": os.environ["POSTGRES_DB"],
+            "user": os.environ["APP_DB_USER"],
+            "password": os.environ["APP_DB_PASSWORD"],
+            "row_factory": dict_row,
+            "connect_timeout": 5,
+            "options": "-c statement_timeout=30000 -c lock_timeout=5000",
+        },
+        min_size=5, max_size=5, timeout=5, open=False,
+    ) as pool:
+        await run_in_threadpool(pool.wait)
+        app.state.db_pool = pool
+        yield
+
+
+def get_db(request: Request):
+    with request.app.state.db_pool.connection() as conn:
         yield conn
 
 

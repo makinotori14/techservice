@@ -95,6 +95,21 @@ def run_page(name, api, employee=None, **extra_state):
 
 
 class FrontendPagesTests(unittest.TestCase):
+    def test_reports_render_without_query_labels(self):
+        api = FakeApi(**{
+            "/reports/" + name: page_of([])
+            for name in (
+                "request-cards", "employees", "categories", "equipment", "workload",
+                "technicians", "monthly", "closed-durations", "category-summary",
+            )
+        })
+        page, http = run_page("reports", api)
+        self.assertFalse(page.exception)
+        self.assertEqual(len(page.subheader), 9)
+        for caption in page.caption:
+            self.assertNotRegex(caption.value, r"\bQ_?\d+\b")
+        http.assert_not_called()
+
     def test_page_reports_api_error_without_http(self):
         api = FakeApi(**{"/dispatch/queue": FakeApiError()})
         page, http = run_page("dispatch", api)

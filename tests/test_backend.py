@@ -273,11 +273,12 @@ class BackendTests(unittest.TestCase):
         with (
             patch("backend.db.load_dotenv"),
             patch.dict("os.environ", {}, clear=True),
-            patch("backend.db.psycopg.connect") as connect,
+            patch("backend.db.ConnectionPool") as pool,
         ):
             with self.assertRaises(KeyError):
-                next(get_db())
-            connect.assert_not_called()
+                with TestClient(app):
+                    pass
+            pool.assert_not_called()
 
     def csv(self):
         return b"inventory_number;category;reporter_email;description;priority\nTEST-1;Fault;person@test.example;Broken;\n"

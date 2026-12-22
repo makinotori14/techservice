@@ -27,8 +27,10 @@ try:
     employee = st.session_state["employee"]
     st.sidebar.write(employee["full_name"])
     auth.logout("Выйти", location="sidebar", callback=session.logout)
+    
+    # тут аккуратно - если сразу выйти куки не успеют удалиться и мы не выйдем
+
     if not st.session_state.get(session.CREDENTIALS_KEY):
-        # Не обрываем render: iframe библиотеки должен успеть удалить cookie.
         st.navigation([st.Page("views/auth.py", title="Вход", default=True)], position="hidden").run()
         st.success("Вы вышли из системы.")
         if warning := st.session_state.pop("logout_warning", None):

@@ -4,13 +4,14 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
 from backend import auth, catalog, imports, reports, requests
-from backend.db import Db, database_error
+from backend.db import Db, database_error, lifespan
 from backend.request_import import ImportFileError, ImportPermissionError
 
 
 app = FastAPI(
     title="Техсервис API", version="0.1.0",
     description="API текущего функционала. Bearer-сессия через /auth/login. Все списки имеют SQL-пагинацию.",
+    lifespan=lifespan,
 )
 
 
